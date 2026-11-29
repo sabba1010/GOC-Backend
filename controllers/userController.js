@@ -1,6 +1,7 @@
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const Opportunity = require("../models/Opportunity");
+const MentorSession = require("../models/MentorSession");
 
 // ── Generate JWT ───────────────────────────────
 const generateToken = (id, role) => {
@@ -157,9 +158,19 @@ const validateAvailableSlots = (slots) => {
       return { error: `End time must be after start time on ${day}.` };
     }
 
+    const rawMaxStudents =
+      slot.maxStudents !== undefined && slot.maxStudents !== null && slot.maxStudents !== ""
+        ? Number(slot.maxStudents)
+        : 1;
+    if (!Number.isInteger(rawMaxStudents) || rawMaxStudents < 1 || rawMaxStudents > 100) {
+      return {
+        error: `Max students for slot on ${day} must be a whole number between 1 and 100.`,
+      };
+    }
+
     if (!byDay[day]) byDay[day] = [];
     byDay[day].push({ startTime, endTime });
-    sanitized.push({ day, startTime, endTime });
+    sanitized.push({ day, startTime, endTime, maxStudents: rawMaxStudents });
   }
 
   // Check overlapping slots per day
@@ -183,6 +194,56 @@ const validateAvailableSlots = (slots) => {
   return { slots: sanitized };
 };
 
+const getUtcWeekStartIso = (dateInput) => {
+  const d = new Date(dateInput);
+  const utcDay = d.getUTCDay(); // 0=Sun..6=Sat
+  const diffToMon = (utcDay + 6) % 7; // Mon=0..Sun=6
+  const mon = new Date(
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - diffToMon)
+  );
+  return mon.toISOString().split("T")[0];
+};
+
+const validateMentorCapacity = (cap) => {
+  if (!cap || typeof cap !== "object") {
+    return { error: "mentorCapacity must be an object" };
+  }
+
+  const parseLimit = (val, fieldName, maxVal, defaultVal) => {
+    if (val === undefined || val === null || val === "") return { value: defaultVal };
+    const n = Number(val);
+    if (!Number.isInteger(n) || n < 0 || n > maxVal) {
+      return { error: `${fieldName} must be a whole number between 0 (unlimited) and ${maxVal}` };
+    }
+    return { value: n };
+  };
+
+  const daily = parseLimit(cap.maxSessionsPerDay, "Max sessions per day", 50, 3);
+  if (daily.error) return { error: daily.error };
+
+  const weekly = parseLimit(cap.maxSessionsPerWeek, "Max sessions per week", 200, 10);
+  if (weekly.error) return { error: weekly.error };
+
+  const students = parseLimit(cap.maxActiveStudents, "Max active students", 500, 10);
+  if (students.error) return { error: students.error };
+
+  if (daily.value > 0 && weekly.value > 0 && weekly.value < daily.value) {
+    return { error: "Weekly session limit cannot be less than daily session limit" };
+  }
+
+  const acceptingBookings =
+    cap.acceptingBookings !== undefined ? Boolean(cap.acceptingBookings) : true;
+
+  return {
+    capacity: {
+      maxSessionsPerDay: daily.value,
+      maxSessionsPerWeek: weekly.value,
+      maxActiveStudents: students.value,
+      acceptingBookings,
+    },
+  };
+};
+
 const updateMe = async (req, res) => {
   try {
     const {
@@ -196,6 +257,7 @@ const updateMe = async (req, res) => {
       customFields,
       availableSlots,
       timezone,
+      mentorCapacity,
     } = req.body;
     const updates = {};
 
@@ -232,6 +294,14 @@ const updateMe = async (req, res) => {
       updates.availableSlots = validation.slots;
     }
 
+    if (mentorCapacity !== undefined) {
+      const capValidation = validateMentorCapacity(mentorCapacity);
+      if (capValidation.error) {
+        return res.status(400).json({ message: capValidation.error });
+      }
+      updates.mentorCapacity = capValidation.capacity;
+    }
+
     if (certificates !== undefined) {
       updates.certificates = certificates;
     }
@@ -266,23 +336,32 @@ const updateMe = async (req, res) => {
 
 // ──────────────────────────────────────────────
 // @route   PUT /api/users/me/availability
-// @desc    Update logged-in mentor's available time slots & timezone
+// @desc    Update logged-in mentor's available time slots, timezone & capacity
 // @access  Private
 // ──────────────────────────────────────────────
 const updateAvailability = async (req, res) => {
   try {
-    const { availableSlots, timezone } = req.body;
+    const { availableSlots, timezone, mentorCapacity } = req.body;
+    const updates = {};
 
-    const validation = validateAvailableSlots(availableSlots);
-    if (validation.error) {
-      return res.status(400).json({ message: validation.error });
+    if (availableSlots !== undefined) {
+      const validation = validateAvailableSlots(availableSlots);
+      if (validation.error) {
+        return res.status(400).json({ message: validation.error });
+      }
+      updates.availableSlots = validation.slots;
     }
 
-    const updates = {
-      availableSlots: validation.slots,
-    };
     if (timezone !== undefined) {
       updates.timezone = String(timezone).trim() || "UTC";
+    }
+
+    if (mentorCapacity !== undefined) {
+      const capValidation = validateMentorCapacity(mentorCapacity);
+      if (capValidation.error) {
+        return res.status(400).json({ message: capValidation.error });
+      }
+      updates.mentorCapacity = capValidation.capacity;
     }
 
     const user = await User.findByIdAndUpdate(
@@ -297,9 +376,10 @@ const updateAvailability = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      message: "Availability schedule updated successfully",
+      message: "Availability and capacity updated successfully",
       availableSlots: user.availableSlots,
       timezone: user.timezone,
+      mentorCapacity: user.mentorCapacity,
       user,
     });
   } catch (error) {
@@ -355,10 +435,114 @@ const changePassword = async (req, res) => {
 const getMentors = async (req, res) => {
   try {
     const mentors = await User.find({ role: "mentor", status: "Active" })
-      .select("name username avatar role school bio availableSlots timezone createdAt")
-      .sort({ createdAt: -1 });
+      .select(
+        "name username avatar role school bio availableSlots timezone mentorCapacity createdAt"
+      )
+      .sort({ createdAt: -1 })
+      .lean();
 
-    res.status(200).json({ success: true, count: mentors.length, mentors });
+    const todayUtc = new Date();
+    todayUtc.setUTCHours(0, 0, 0, 0);
+    const currentWeekKey = getUtcWeekStartIso(todayUtc);
+    const todayKey = todayUtc.toISOString().split("T")[0];
+
+    // Fetch all upcoming active sessions for these mentors in a single query
+    const mentorIds = mentors.map((m) => m._id);
+    const activeSessions = await MentorSession.find({
+      mentor: { $in: mentorIds },
+      status: { $in: ["Pending", "Accepted"] },
+      sessionDate: { $gte: todayUtc },
+    })
+      .select("mentor student day startTime endTime sessionDate status")
+      .lean();
+
+    const sessionsByMentor = new Map();
+    for (const s of activeSessions) {
+      const mId = s.mentor.toString();
+      if (!sessionsByMentor.has(mId)) sessionsByMentor.set(mId, []);
+      sessionsByMentor.get(mId).push(s);
+    }
+
+    const enrichedMentors = mentors.map((mentor) => {
+      const mId = mentor._id.toString();
+      const mSessions = sessionsByMentor.get(mId) || [];
+      const cap = {
+        maxSessionsPerDay: mentor.mentorCapacity?.maxSessionsPerDay ?? 3,
+        maxSessionsPerWeek: mentor.mentorCapacity?.maxSessionsPerWeek ?? 10,
+        maxActiveStudents: mentor.mentorCapacity?.maxActiveStudents ?? 10,
+        acceptingBookings: mentor.mentorCapacity?.acceptingBookings ?? true,
+      };
+
+      const dailySlotSets = {};
+      const weeklySlotSets = {};
+      const studentIdSet = new Set();
+      const slotBookingCounts = {};
+      const upcomingBookedSlots = [];
+
+      for (const s of mSessions) {
+        const dIso = new Date(s.sessionDate).toISOString().split("T")[0];
+        const wIso = getUtcWeekStartIso(s.sessionDate);
+        const slotKey = `${dIso}|${s.startTime}|${s.endTime}`;
+
+        if (!dailySlotSets[dIso]) dailySlotSets[dIso] = new Set();
+        dailySlotSets[dIso].add(slotKey);
+
+        if (!weeklySlotSets[wIso]) weeklySlotSets[wIso] = new Set();
+        weeklySlotSets[wIso].add(slotKey);
+
+        const sid = s.student.toString();
+        studentIdSet.add(sid);
+
+        if (!slotBookingCounts[slotKey]) {
+          slotBookingCounts[slotKey] = { count: 0, studentIds: [] };
+        }
+        slotBookingCounts[slotKey].count += 1;
+        if (!slotBookingCounts[slotKey].studentIds.includes(sid)) {
+          slotBookingCounts[slotKey].studentIds.push(sid);
+        }
+
+        upcomingBookedSlots.push({
+          sessionDate: dIso,
+          day: s.day,
+          startTime: s.startTime,
+          endTime: s.endTime,
+        });
+      }
+
+      const dailyCounts = {};
+      for (const [k, set] of Object.entries(dailySlotSets)) {
+        dailyCounts[k] = set.size;
+      }
+      const weeklyCounts = {};
+      for (const [k, set] of Object.entries(weeklySlotSets)) {
+        weeklyCounts[k] = set.size;
+      }
+
+      return {
+        ...mentor,
+        availableSlots: (mentor.availableSlots || []).map((sl) => ({
+          ...sl,
+          maxStudents: sl.maxStudents ?? 1,
+        })),
+        mentorCapacity: cap,
+        capacityStats: {
+          todaySessions: dailyCounts[todayKey] || 0,
+          thisWeekSessions: weeklyCounts[currentWeekKey] || 0,
+          activeStudentsCount: studentIdSet.size,
+          activeStudentIds: Array.from(studentIdSet),
+          dailyCounts,
+          weeklyCounts,
+          slotBookingCounts,
+          upcomingBookedSlots,
+        },
+      };
+    });
+
+    res.status(200).json({
+      success: true,
+      count: enrichedMentors.length,
+      mentors: enrichedMentors,
+    });
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
   }

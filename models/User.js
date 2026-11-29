@@ -72,8 +72,38 @@ const userSchema = new mongoose.Schema(
           type: String,
           required: true,
         },
+        maxStudents: {
+          type: Number,
+          default: 1,
+          min: 1,
+          max: 100,
+        },
       },
     ],
+    mentorCapacity: {
+      maxSessionsPerDay: {
+        type: Number,
+        default: 3,
+        min: 0,
+        max: 50,
+      },
+      maxSessionsPerWeek: {
+        type: Number,
+        default: 10,
+        min: 0,
+        max: 200,
+      },
+      maxActiveStudents: {
+        type: Number,
+        default: 10,
+        min: 0,
+        max: 500,
+      },
+      acceptingBookings: {
+        type: Boolean,
+        default: true,
+      },
+    },
     school: {
       type: String,
       default: "",

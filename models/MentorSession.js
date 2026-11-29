@@ -65,6 +65,29 @@ const mentorSessionSchema = new mongoose.Schema(
       trim: true,
       maxlength: 500,
     },
+    rescheduledFrom: {
+      day: { type: String, default: "" },
+      startTime: { type: String, default: "" },
+      endTime: { type: String, default: "" },
+      sessionDate: { type: Date, default: null },
+    },
+    rescheduleReason: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 500,
+    },
+    cancelledBy: {
+      type: String,
+      enum: ["", "mentor", "student"],
+      default: "",
+    },
+    cancelReason: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 500,
+    },
   },
   { timestamps: true }
 );
