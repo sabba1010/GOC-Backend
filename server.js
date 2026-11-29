@@ -101,15 +101,15 @@ const io = new Server(server, {
   },
 });
 
-setupChatSocket(io);
+// setupChatSocket(io); // Live chat socket disabled
 
 // ── Routes ─────────────────────────────────────
 app.use("/api/users", require("./routes/user"));
 app.use("/api/opportunities", require("./routes/opportunity"));
 app.use("/api/upload", require("./routes/upload"));
 app.use("/api/resources", require("./routes/resource"));
-app.use("/api/chat", require("./routes/chat"));
-app.use("/api/admin/chat", require("./routes/adminChat"));
+// app.use("/api/chat", require("./routes/chat")); // Live chat disabled
+// app.use("/api/admin/chat", require("./routes/adminChat")); // Live chat disabled
 app.use("/api/subscription", require("./routes/subscription"));
 
 // ── Serve Static Files ─────────────────────────────────────
