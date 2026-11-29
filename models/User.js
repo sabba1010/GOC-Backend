@@ -45,6 +45,35 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    timezone: {
+      type: String,
+      default: "UTC",
+    },
+    availableSlots: [
+      {
+        day: {
+          type: String,
+          enum: [
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+            "Sunday",
+          ],
+          required: true,
+        },
+        startTime: {
+          type: String,
+          required: true,
+        },
+        endTime: {
+          type: String,
+          required: true,
+        },
+      },
+    ],
     school: {
       type: String,
       default: "",

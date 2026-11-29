@@ -6,6 +6,7 @@ const {
   loginUser,
   getMe,
   updateMe,
+  updateAvailability,
   changePassword,
   getMentors,
   logoutUser,
@@ -29,10 +30,11 @@ router.post("/login",    loginUser);          // POST /api/users/login
 router.get("/mentors",   getMentors);         // GET  /api/users/mentors
 
 // ── Protected (requires JWT) ────────────────────
-router.get("/me",          protect, getMe);          // GET  /api/users/me
-router.put("/me",          protect, updateMe);       // PUT  /api/users/me
-router.put("/me/password", protect, changePassword); // PUT  /api/users/me/password
-router.post("/logout",     protect, logoutUser);     // POST /api/users/logout
+router.get("/me",               protect, getMe);              // GET  /api/users/me
+router.put("/me",               protect, updateMe);           // PUT  /api/users/me
+router.put("/me/availability",  protect, updateAvailability); // PUT  /api/users/me/availability
+router.put("/me/password",      protect, changePassword);     // PUT  /api/users/me/password
+router.post("/logout",          protect, logoutUser);         // POST /api/users/logout
 router.post("/save-opportunity/:id", protect, toggleSaveOpportunity);
 router.post("/apply-opportunity/:id", protect, toggleApplyOpportunity);
 

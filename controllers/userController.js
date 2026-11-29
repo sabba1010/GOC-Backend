@@ -120,9 +120,83 @@ const getMe = async (req, res) => {
 // @desc    Update logged-in user profile
 // @access  Private
 // ──────────────────────────────────────────────
+const VALID_DAYS = [
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+  "Sunday",
+];
+const TIME_24H_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+const validateAvailableSlots = (slots) => {
+  if (!Array.isArray(slots)) {
+    return { error: "availableSlots must be an array" };
+  }
+
+  const sanitized = [];
+  const byDay = {};
+
+  for (const slot of slots) {
+    if (!slot || typeof slot !== "object") {
+      return { error: "Each time slot must be an object" };
+    }
+    const day = String(slot.day || "").trim();
+    const startTime = String(slot.startTime || "").trim();
+    const endTime = String(slot.endTime || "").trim();
+
+    if (!VALID_DAYS.includes(day)) {
+      return { error: `Invalid day "${day}". Must be Monday through Sunday.` };
+    }
+    if (!TIME_24H_REGEX.test(startTime) || !TIME_24H_REGEX.test(endTime)) {
+      return { error: `Invalid time format on ${day}. Use HH:MM (24-hour).` };
+    }
+    if (startTime >= endTime) {
+      return { error: `End time must be after start time on ${day}.` };
+    }
+
+    if (!byDay[day]) byDay[day] = [];
+    byDay[day].push({ startTime, endTime });
+    sanitized.push({ day, startTime, endTime });
+  }
+
+  // Check overlapping slots per day
+  for (const [day, daySlots] of Object.entries(byDay)) {
+    daySlots.sort((a, b) => a.startTime.localeCompare(b.startTime));
+    for (let i = 1; i < daySlots.length; i++) {
+      if (daySlots[i].startTime < daySlots[i - 1].endTime) {
+        return {
+          error: `Overlapping time slots on ${day} (${daySlots[i - 1].startTime}-${daySlots[i - 1].endTime} and ${daySlots[i].startTime}-${daySlots[i].endTime}).`,
+        };
+      }
+    }
+  }
+
+  // Sort cleanly by day order then start time
+  sanitized.sort((a, b) => {
+    const dayDiff = VALID_DAYS.indexOf(a.day) - VALID_DAYS.indexOf(b.day);
+    return dayDiff !== 0 ? dayDiff : a.startTime.localeCompare(b.startTime);
+  });
+
+  return { slots: sanitized };
+};
+
 const updateMe = async (req, res) => {
   try {
-    const { name, bio, description, avatar, school, email, certificates, customFields } = req.body;
+    const {
+      name,
+      bio,
+      description,
+      avatar,
+      school,
+      email,
+      certificates,
+      customFields,
+      availableSlots,
+      timezone,
+    } = req.body;
     const updates = {};
 
     if (name !== undefined) {
@@ -144,6 +218,18 @@ const updateMe = async (req, res) => {
 
     if (school !== undefined) {
       updates.school = String(school).trim();
+    }
+
+    if (timezone !== undefined) {
+      updates.timezone = String(timezone).trim() || "UTC";
+    }
+
+    if (availableSlots !== undefined) {
+      const validation = validateAvailableSlots(availableSlots);
+      if (validation.error) {
+        return res.status(400).json({ message: validation.error });
+      }
+      updates.availableSlots = validation.slots;
     }
 
     if (certificates !== undefined) {
@@ -173,6 +259,49 @@ const updateMe = async (req, res) => {
     ).select("-password");
 
     res.status(200).json({ success: true, user });
+  } catch (error) {
+    res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
+// ──────────────────────────────────────────────
+// @route   PUT /api/users/me/availability
+// @desc    Update logged-in mentor's available time slots & timezone
+// @access  Private
+// ──────────────────────────────────────────────
+const updateAvailability = async (req, res) => {
+  try {
+    const { availableSlots, timezone } = req.body;
+
+    const validation = validateAvailableSlots(availableSlots);
+    if (validation.error) {
+      return res.status(400).json({ message: validation.error });
+    }
+
+    const updates = {
+      availableSlots: validation.slots,
+    };
+    if (timezone !== undefined) {
+      updates.timezone = String(timezone).trim() || "UTC";
+    }
+
+    const user = await User.findByIdAndUpdate(
+      req.user.id,
+      { $set: updates },
+      { new: true, runValidators: true }
+    ).select("-password");
+
+    if (!user) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: "Availability schedule updated successfully",
+      availableSlots: user.availableSlots,
+      timezone: user.timezone,
+      user,
+    });
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
   }
@@ -226,7 +355,7 @@ const changePassword = async (req, res) => {
 const getMentors = async (req, res) => {
   try {
     const mentors = await User.find({ role: "mentor", status: "Active" })
-      .select("name username avatar role school bio createdAt")
+      .select("name username avatar role school bio availableSlots timezone createdAt")
       .sort({ createdAt: -1 });
 
     res.status(200).json({ success: true, count: mentors.length, mentors });
@@ -650,6 +779,7 @@ module.exports = {
   loginUser,
   getMe,
   updateMe,
+  updateAvailability,
   changePassword,
   getMentors,
   logoutUser,

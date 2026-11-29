@@ -1,0 +1,75 @@
+const mongoose = require("mongoose");
+
+const mentorSessionSchema = new mongoose.Schema(
+  {
+    mentor: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    student: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    day: {
+      type: String,
+      enum: [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+      ],
+      required: true,
+    },
+    startTime: {
+      type: String,
+      required: true,
+    },
+    endTime: {
+      type: String,
+      required: true,
+    },
+    sessionDate: {
+      type: Date,
+      required: true,
+    },
+    topic: {
+      type: String,
+      required: [true, "Session topic is required"],
+      trim: true,
+      maxlength: 200,
+    },
+    notes: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 1000,
+    },
+    status: {
+      type: String,
+      enum: ["Pending", "Accepted", "Rejected", "Cancelled"],
+      default: "Pending",
+    },
+    meetingLink: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    mentorNote: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 500,
+    },
+  },
+  { timestamps: true }
+);
+
+mentorSessionSchema.index({ mentor: 1, status: 1, sessionDate: 1 });
+mentorSessionSchema.index({ student: 1, sessionDate: 1 });
+
+module.exports = mongoose.model("MentorSession", mentorSessionSchema);
