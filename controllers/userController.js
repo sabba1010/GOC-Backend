@@ -40,6 +40,7 @@ const registerUser = async (req, res) => {
         email: user.email,
         role: user.role,
         avatar: user.avatar,
+        bio: user.bio,
       },
     });
   } catch (error) {
@@ -61,7 +62,10 @@ const loginUser = async (req, res) => {
       return res.status(400).json({ message: "Email and password are required" });
     }
 
-    const user = await User.findOne({ email });
+    const identifier = email.trim().toLowerCase();
+    const user = await User.findOne({
+      $or: [{ email: identifier }, { username: identifier }],
+    });
     if (!user || !(await user.matchPassword(password))) {
       return res.status(401).json({ message: "Invalid email or password" });
     }
@@ -81,6 +85,7 @@ const loginUser = async (req, res) => {
         email: user.email,
         role: user.role,
         avatar: user.avatar,
+        bio: user.bio,
       },
     });
   } catch (error) {
@@ -117,22 +122,114 @@ const getMe = async (req, res) => {
 // ──────────────────────────────────────────────
 const updateMe = async (req, res) => {
   try {
-    const { name, bio, avatar, school, email, certificates, customFields } = req.body;
-    
+    const { name, bio, description, avatar, school, email, certificates, customFields } = req.body;
+    const updates = {};
+
+    if (name !== undefined) {
+      const trimmedName = String(name).trim();
+      if (!trimmedName) {
+        return res.status(400).json({ message: "Name cannot be empty" });
+      }
+      updates.name = trimmedName;
+    }
+
+    const nextBio = bio !== undefined ? bio : description;
+    if (nextBio !== undefined) {
+      updates.bio = String(nextBio).trim();
+    }
+
+    if (avatar !== undefined) {
+      updates.avatar = String(avatar);
+    }
+
+    if (school !== undefined) {
+      updates.school = String(school).trim();
+    }
+
+    if (certificates !== undefined) {
+      updates.certificates = certificates;
+    }
+
+    if (customFields !== undefined) {
+      updates.customFields = customFields;
+    }
+
     // Check if email is being changed and is already in use
-    if (email && email !== req.user.email) {
-      const existingUser = await User.findOne({ email });
-      if (existingUser && existingUser._id.toString() !== req.user.id) {
-        return res.status(400).json({ message: "Email is already taken" });
+    if (email !== undefined) {
+      const cleanEmail = String(email).trim().toLowerCase();
+      if (cleanEmail && cleanEmail !== req.user.email) {
+        const existingUser = await User.findOne({ email: cleanEmail });
+        if (existingUser && existingUser._id.toString() !== req.user.id) {
+          return res.status(400).json({ message: "Email is already taken" });
+        }
+        updates.email = cleanEmail;
       }
     }
 
     const user = await User.findByIdAndUpdate(
       req.user.id,
-      { name, bio, avatar, school, email, certificates, customFields },
+      { $set: updates },
       { new: true, runValidators: true }
     ).select("-password");
+
     res.status(200).json({ success: true, user });
+  } catch (error) {
+    res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
+// ──────────────────────────────────────────────
+// @route   PUT /api/users/me/password
+// @desc    Change logged-in user's password
+// @access  Private
+// ──────────────────────────────────────────────
+const changePassword = async (req, res) => {
+  try {
+    const { currentPassword, newPassword } = req.body;
+
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({ message: "Current password and new password are required" });
+    }
+
+    if (String(newPassword).length < 6) {
+      return res.status(400).json({ message: "New password must be at least 6 characters" });
+    }
+
+    const user = await User.findById(req.user.id);
+    if (!user) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    const isMatch = await user.matchPassword(currentPassword);
+    if (!isMatch) {
+      return res.status(400).json({ message: "Current password is incorrect" });
+    }
+
+    if (currentPassword === newPassword) {
+      return res.status(400).json({ message: "New password must be different from current password" });
+    }
+
+    user.password = newPassword;
+    await user.save();
+
+    res.status(200).json({ success: true, message: "Password updated successfully" });
+  } catch (error) {
+    res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
+// ──────────────────────────────────────────────
+// @route   GET /api/users/mentors
+// @desc    Get active mentors directory
+// @access  Public
+// ──────────────────────────────────────────────
+const getMentors = async (req, res) => {
+  try {
+    const mentors = await User.find({ role: "mentor", status: "Active" })
+      .select("name username avatar role school bio createdAt")
+      .sort({ createdAt: -1 });
+
+    res.status(200).json({ success: true, count: mentors.length, mentors });
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
   }
@@ -553,6 +650,8 @@ module.exports = {
   loginUser,
   getMe,
   updateMe,
+  changePassword,
+  getMentors,
   logoutUser,
   getAllUsers,
   updateUserStatus,
