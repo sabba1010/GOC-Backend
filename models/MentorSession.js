@@ -51,7 +51,7 @@ const mentorSessionSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ["Pending", "Accepted", "Rejected", "Cancelled"],
+      enum: ["Pending", "Accepted", "Completed", "Rejected", "Cancelled"],
       default: "Pending",
     },
     meetingLink: {
@@ -64,6 +64,22 @@ const mentorSessionSchema = new mongoose.Schema(
       default: "",
       trim: true,
       maxlength: 500,
+    },
+    rating: {
+      type: Number,
+      min: 1,
+      max: 5,
+      default: null,
+    },
+    review: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 500,
+    },
+    ratedAt: {
+      type: Date,
+      default: null,
     },
     rescheduledFrom: {
       day: { type: String, default: "" },

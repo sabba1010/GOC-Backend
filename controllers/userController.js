@@ -505,19 +505,40 @@ const getMentors = async (req, res) => {
 
     // Fetch all upcoming active sessions for these mentors in a single query
     const mentorIds = mentors.map((m) => m._id);
-    const activeSessions = await MentorSession.find({
-      mentor: { $in: mentorIds },
-      status: { $in: ["Pending", "Accepted"] },
-      sessionDate: { $gte: todayUtc },
-    })
-      .select("mentor student day startTime endTime sessionDate status")
-      .lean();
+    const [activeSessions, completedAndRated] = await Promise.all([
+      MentorSession.find({
+        mentor: { $in: mentorIds },
+        status: { $in: ["Pending", "Accepted"] },
+        sessionDate: { $gte: todayUtc },
+      })
+        .select("mentor student day startTime endTime sessionDate status")
+        .lean(),
+      MentorSession.find({
+        mentor: { $in: mentorIds },
+        $or: [{ status: "Completed" }, { rating: { $gte: 1 } }],
+      })
+        .select("mentor status rating")
+        .lean(),
+    ]);
 
     const sessionsByMentor = new Map();
     for (const s of activeSessions) {
       const mId = s.mentor.toString();
       if (!sessionsByMentor.has(mId)) sessionsByMentor.set(mId, []);
       sessionsByMentor.get(mId).push(s);
+    }
+
+    const completedCountByMentor = new Map();
+    const ratingsByMentor = new Map();
+    for (const s of completedAndRated) {
+      const mId = s.mentor.toString();
+      if (s.status === "Completed") {
+        completedCountByMentor.set(mId, (completedCountByMentor.get(mId) || 0) + 1);
+      }
+      if (typeof s.rating === "number" && s.rating >= 1 && s.rating <= 5) {
+        if (!ratingsByMentor.has(mId)) ratingsByMentor.set(mId, []);
+        ratingsByMentor.get(mId).push(s.rating);
+      }
     }
 
     const enrichedMentors = mentors.map((mentor) => {
@@ -575,6 +596,14 @@ const getMentors = async (req, res) => {
         weeklyCounts[k] = set.size;
       }
 
+      const mRatings = ratingsByMentor.get(mId) || [];
+      const averageRating =
+        mRatings.length > 0
+          ? Number(
+              (mRatings.reduce((sum, r) => sum + r, 0) / mRatings.length).toFixed(1)
+            )
+          : null;
+
       return {
         ...mentor,
         availableSlots: (mentor.availableSlots || []).map((sl) => ({
@@ -582,6 +611,11 @@ const getMentors = async (req, res) => {
           maxStudents: sl.maxStudents ?? 1,
         })),
         mentorCapacity: cap,
+        ratingStats: {
+          average: averageRating,
+          totalReviews: mRatings.length,
+        },
+        completedSessionsCount: completedCountByMentor.get(mId) || 0,
         capacityStats: {
           todaySessions: dailyCounts[todayKey] || 0,
           thisWeekSessions: weeklyCounts[currentWeekKey] || 0,
@@ -639,10 +673,42 @@ const getMentorById = async (req, res) => {
       .select("student day startTime endTime sessionDate status")
       .lean();
 
-    const acceptedTotal = await MentorSession.countDocuments({
-      mentor: mentor._id,
-      status: "Accepted",
-    });
+    const [acceptedTotal, completedTotal, ratedSessions] = await Promise.all([
+      MentorSession.countDocuments({
+        mentor: mentor._id,
+        status: "Accepted",
+      }),
+      MentorSession.countDocuments({
+        mentor: mentor._id,
+        status: "Completed",
+      }),
+      MentorSession.find({
+        mentor: mentor._id,
+        rating: { $gte: 1 },
+      })
+        .select("rating review topic ratedAt student")
+        .populate("student", "name avatar")
+        .sort({ ratedAt: -1 })
+        .limit(50)
+        .lean(),
+    ]);
+
+    const breakdown = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
+    for (const s of ratedSessions) {
+      if (breakdown[s.rating] !== undefined) {
+        breakdown[s.rating] += 1;
+      }
+    }
+
+    const averageRating =
+      ratedSessions.length > 0
+        ? Number(
+            (
+              ratedSessions.reduce((sum, s) => sum + s.rating, 0) /
+              ratedSessions.length
+            ).toFixed(1)
+          )
+        : null;
 
     const cap = {
       maxSessionsPerDay: mentor.mentorCapacity?.maxSessionsPerDay ?? 3,
@@ -701,6 +767,13 @@ const getMentorById = async (req, res) => {
           maxStudents: sl.maxStudents ?? 1,
         })),
         mentorCapacity: cap,
+        ratingStats: {
+          average: averageRating,
+          totalReviews: ratedSessions.length,
+          breakdown,
+        },
+        completedSessionsCount: completedTotal,
+        recentReviews: ratedSessions,
         capacityStats: {
           todaySessions: dailyCounts[todayKey] || 0,
           thisWeekSessions: weeklyCounts[currentWeekKey] || 0,

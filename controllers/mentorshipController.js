@@ -237,6 +237,7 @@ const getMySessions = async (req, res) => {
       .sort({ sessionDate: 1, createdAt: -1 });
 
     let capacityUsage = null;
+    let overviewStats = null;
     if (req.user.role === "mentor") {
       const todayUtc = new Date();
       todayUtc.setUTCHours(0, 0, 0, 0);
@@ -271,6 +272,34 @@ const getMySessions = async (req, res) => {
         thisWeekSessions,
         activeStudentsCount,
       };
+
+      const pendingRequests = sessions.filter((s) => s.status === "Pending").length;
+      const acceptedMeetings = sessions.filter((s) => s.status === "Accepted").length;
+      const upcomingSessions = sessions.filter(
+        (s) => s.status === "Accepted" && new Date(s.sessionDate) >= todayUtc
+      ).length;
+      const completedSessions = sessions.filter((s) => s.status === "Completed").length;
+      const ratedSessions = sessions.filter(
+        (s) => typeof s.rating === "number" && s.rating >= 1 && s.rating <= 5
+      );
+      const totalReviews = ratedSessions.length;
+      const averageRating =
+        totalReviews > 0
+          ? Number(
+              (
+                ratedSessions.reduce((sum, s) => sum + s.rating, 0) / totalReviews
+              ).toFixed(1)
+            )
+          : null;
+
+      overviewStats = {
+        pendingRequests,
+        acceptedMeetings,
+        upcomingSessions,
+        completedSessions,
+        averageRating,
+        totalReviews,
+      };
     }
 
     res.status(200).json({
@@ -278,6 +307,7 @@ const getMySessions = async (req, res) => {
       count: sessions.length,
       sessions,
       capacityUsage,
+      overviewStats,
     });
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
@@ -328,7 +358,10 @@ const updateSessionStatus = async (req, res) => {
     }
 
     // Mentor update
-    if (status && !["Pending", "Accepted", "Rejected", "Cancelled"].includes(status)) {
+    if (
+      status &&
+      !["Pending", "Accepted", "Completed", "Rejected", "Cancelled"].includes(status)
+    ) {
       return res.status(400).json({ message: "Invalid status value" });
     }
 
@@ -345,11 +378,11 @@ const updateSessionStatus = async (req, res) => {
 
     await session.save();
 
-    // Sync notification/calendar reminder to Student when Mentor Accepts, Rejects, or Cancels
+    // Sync notification/calendar reminder to Student when Mentor Accepts, Completes, Rejects, or Cancels
     if (
       status &&
       status !== prevStatus &&
-      (status === "Accepted" || status === "Rejected" || status === "Cancelled")
+      ["Accepted", "Completed", "Rejected", "Cancelled"].includes(status)
     ) {
       try {
         const studentDoc = await User.findById(session.student._id);
@@ -359,9 +392,11 @@ const updateSessionStatus = async (req, res) => {
           let noteText =
             status === "Accepted"
               ? `${mentorName} accepted your mentoring session (${session.day}, ${timeRange}).`
-              : status === "Cancelled"
-                ? `${mentorName} cancelled your mentoring session (${session.day}, ${timeRange}). The slot is free again.`
-                : `${mentorName} could not accept your mentoring session (${session.day}, ${timeRange}).`;
+              : status === "Completed"
+                ? `${mentorName} marked your mentoring session as completed! Visit Mentors → My Sessions to leave a rating.`
+                : status === "Cancelled"
+                  ? `${mentorName} cancelled your mentoring session (${session.day}, ${timeRange}). The slot is free again.`
+                  : `${mentorName} could not accept your mentoring session (${session.day}, ${timeRange}).`;
 
           if (status === "Accepted" && session.meetingLink) {
             noteText += ` Meeting link: ${session.meetingLink}`;
@@ -375,9 +410,11 @@ const updateSessionStatus = async (req, res) => {
           const titleText =
             status === "Accepted"
               ? `Mentor Session: ${mentorName} — ${session.topic}`
-              : status === "Cancelled"
-                ? `Session Cancelled: ${mentorName} — ${session.topic}`
-                : `Session Declined: ${mentorName} — ${session.topic}`;
+              : status === "Completed"
+                ? `Session Completed: ${mentorName} — ${session.topic}`
+                : status === "Cancelled"
+                  ? `Session Cancelled: ${mentorName} — ${session.topic}`
+                  : `Session Declined: ${mentorName} — ${session.topic}`;
 
           if (!studentDoc.reminders) studentDoc.reminders = [];
           studentDoc.reminders.unshift({
@@ -656,9 +693,57 @@ const rescheduleSession = async (req, res) => {
   }
 };
 
+// ──────────────────────────────────────────────
+// @route   PUT /api/mentorship/:id/rate
+// @desc    Student rates a Completed (or Accepted) session (1-5 stars + optional review)
+// @access  Private
+// ──────────────────────────────────────────────
+const rateSession = async (req, res) => {
+  try {
+    const { rating, review } = req.body;
+    const parsedRating = Number(rating);
+
+    if (!Number.isInteger(parsedRating) || parsedRating < 1 || parsedRating > 5) {
+      return res.status(400).json({ message: "Rating must be a whole number from 1 to 5" });
+    }
+
+    const session = await MentorSession.findById(req.params.id)
+      .populate("mentor", "name username email avatar bio timezone mentorCapacity")
+      .populate("student", "name username email avatar school");
+
+    if (!session) {
+      return res.status(404).json({ message: "Session not found" });
+    }
+
+    if (session.student._id.toString() !== req.user.id.toString()) {
+      return res.status(403).json({ message: "Only the student who booked this session can rate it" });
+    }
+
+    if (!["Accepted", "Completed"].includes(session.status)) {
+      return res.status(400).json({
+        message: "Only accepted or completed sessions can be rated",
+      });
+    }
+
+    session.rating = parsedRating;
+    session.review = review ? String(review).trim() : "";
+    session.ratedAt = new Date();
+    await session.save();
+
+    res.status(200).json({
+      success: true,
+      message: "Thank you! Your rating has been submitted.",
+      session,
+    });
+  } catch (error) {
+    res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
 module.exports = {
   bookSession,
   getMySessions,
   updateSessionStatus,
   rescheduleSession,
+  rateSession,
 };
