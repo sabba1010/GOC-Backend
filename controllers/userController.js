@@ -2,6 +2,10 @@ const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const Opportunity = require("../models/Opportunity");
 const MentorSession = require("../models/MentorSession");
+const {
+  ensureUserSubscriptionFresh,
+  expireOverdueSubscriptions,
+} = require("../services/subscriptionExpiryService");
 
 // ── Generate JWT ───────────────────────────────
 const generateToken = (id, role) => {
@@ -75,6 +79,8 @@ const loginUser = async (req, res) => {
       return res.status(403).json({ message: "Your account has been suspended by the Admin. Please contact support." });
     }
 
+    await ensureUserSubscriptionFresh(user);
+
     res.status(200).json({
       success: true,
       message: "Login successful",
@@ -108,6 +114,7 @@ const getMe = async (req, res) => {
       .populate("appliedOpportunities")
       .populate("applications.opportunity");
     if (!user) return res.status(404).json({ message: "User not found" });
+    await ensureUserSubscriptionFresh(user);
     const userObj = user.toObject();
     userObj.hasResourceAccess = user.hasResourceAccess();
     res.status(200).json({ success: true, user: userObj });
@@ -811,6 +818,7 @@ const logoutUser = async (req, res) => {
 // ──────────────────────────────────────────────
 const getAllUsers = async (req, res) => {
   try {
+    await expireOverdueSubscriptions();
     const users = await User.find({ role: { $ne: "admin" } }).select("-password");
     res.status(200).json({ success: true, count: users.length, users });
   } catch (error) {

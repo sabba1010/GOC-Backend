@@ -234,7 +234,16 @@ const userSchema = new mongoose.Schema(
     },
     subscriptionStatus: {
       type: String,
-      enum: ["active", "trialing", "past_due", "canceled", "unpaid", "incomplete", "inactive"],
+      enum: [
+        "active",
+        "trialing",
+        "past_due",
+        "canceled",
+        "unpaid",
+        "incomplete",
+        "inactive",
+        "expired",
+      ],
       default: "inactive",
     },
     currentPeriodStart: {
@@ -256,11 +265,19 @@ const userSchema = new mongoose.Schema(
 userSchema.index({ role: 1, status: 1 });
 
 // Method to check if user has active resource dashboard access
+// Strictly enforces currentPeriodEnd so 1-month / 1-year passes expire automatically on time
 userSchema.methods.hasResourceAccess = function () {
   if (this.role === "admin" || this.role === "mentor") return true;
-  if (this.subscriptionStatus === "active" || this.subscriptionStatus === "trialing") return true;
-  if (this.currentPeriodEnd && new Date(this.currentPeriodEnd) > new Date()) return true;
-  return false;
+
+  const allowedStatuses = ["active", "trialing", "canceled"];
+  if (!allowedStatuses.includes(this.subscriptionStatus)) return false;
+
+  if (!this.currentPeriodEnd) return false;
+
+  const endDate = new Date(this.currentPeriodEnd);
+  if (isNaN(endDate.getTime())) return false;
+
+  return endDate.getTime() > Date.now();
 };
 
 // Hash password before saving

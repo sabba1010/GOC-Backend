@@ -128,7 +128,11 @@ app.use((err, req, res, next) => {
 });
 
 // ── Start Server ───────────────────────────────
+const { expireOverdueSubscriptions } = require("./services/subscriptionExpiryService");
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`🚀 Server & Socket.IO running on port ${PORT} (0.0.0.0)`);
+  // Auto-expire overdue Monthly / Yearly passes on boot and every 5 minutes
+  setTimeout(() => expireOverdueSubscriptions(), 4000);
+  setInterval(() => expireOverdueSubscriptions(), 5 * 60 * 1000);
 });
