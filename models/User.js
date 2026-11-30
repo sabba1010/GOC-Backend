@@ -45,6 +45,35 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    jobTitle: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    company: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    education: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    professionalExperience: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    expertise: {
+      type: [String],
+      default: [],
+    },
+    linkedinUrl: {
+      type: String,
+      default: "",
+      trim: true,
+    },
     timezone: {
       type: String,
       default: "UTC",

@@ -251,6 +251,12 @@ const updateMe = async (req, res) => {
       bio,
       description,
       avatar,
+      jobTitle,
+      company,
+      education,
+      professionalExperience,
+      expertise,
+      linkedinUrl,
       school,
       email,
       certificates,
@@ -276,6 +282,57 @@ const updateMe = async (req, res) => {
 
     if (avatar !== undefined) {
       updates.avatar = String(avatar);
+    }
+
+    if (jobTitle !== undefined) {
+      updates.jobTitle = String(jobTitle).trim();
+    }
+
+    if (company !== undefined) {
+      updates.company = String(company).trim();
+    }
+
+    if (education !== undefined) {
+      updates.education = String(education).trim();
+    }
+
+    if (professionalExperience !== undefined) {
+      updates.professionalExperience = String(professionalExperience).trim();
+    }
+
+    if (expertise !== undefined) {
+      let tags = [];
+      if (Array.isArray(expertise)) {
+        tags = expertise;
+      } else if (typeof expertise === "string") {
+        tags = expertise.split(",");
+      }
+      const cleaned = Array.from(
+        new Set(
+          tags
+            .map((t) => String(t).trim())
+            .filter(Boolean)
+            .slice(0, 20)
+        )
+      );
+      updates.expertise = cleaned;
+    }
+
+    if (linkedinUrl !== undefined) {
+      const cleanLinkedin = String(linkedinUrl).trim();
+      if (cleanLinkedin) {
+        const normalizedUrl = /^https?:\/\//i.test(cleanLinkedin)
+          ? cleanLinkedin
+          : `https://${cleanLinkedin}`;
+        if (!/^https?:\/\/([a-z0-9-]+\.)*linkedin\.com(\/.*)?$/i.test(normalizedUrl)) {
+          return res.status(400).json({
+            message: "Please enter a valid LinkedIn profile URL (e.g. https://linkedin.com/in/your-name)",
+          });
+        }
+        updates.linkedinUrl = normalizedUrl;
+      } else {
+        updates.linkedinUrl = "";
+      }
     }
 
     if (school !== undefined) {
@@ -436,7 +493,7 @@ const getMentors = async (req, res) => {
   try {
     const mentors = await User.find({ role: "mentor", status: "Active" })
       .select(
-        "name username avatar role school bio availableSlots timezone mentorCapacity createdAt"
+        "name username avatar role school bio jobTitle company education professionalExperience expertise linkedinUrl availableSlots timezone mentorCapacity createdAt"
       )
       .sort({ createdAt: -1 })
       .lean();
@@ -542,6 +599,120 @@ const getMentors = async (req, res) => {
       success: true,
       count: enrichedMentors.length,
       mentors: enrichedMentors,
+    });
+  } catch (error) {
+    res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
+// ──────────────────────────────────────────────
+// @route   GET /api/users/mentors/:id
+// @desc    Get single mentor full profile with live availability & capacity stats
+// @access  Public
+// ──────────────────────────────────────────────
+const getMentorById = async (req, res) => {
+  try {
+    const mentor = await User.findOne({
+      _id: req.params.id,
+      role: "mentor",
+      status: "Active",
+    })
+      .select(
+        "name username avatar role school bio jobTitle company education professionalExperience expertise linkedinUrl availableSlots timezone mentorCapacity createdAt"
+      )
+      .lean();
+
+    if (!mentor) {
+      return res.status(404).json({ message: "Mentor not found" });
+    }
+
+    const todayUtc = new Date();
+    todayUtc.setUTCHours(0, 0, 0, 0);
+    const currentWeekKey = getUtcWeekStartIso(todayUtc);
+    const todayKey = todayUtc.toISOString().split("T")[0];
+
+    const activeSessions = await MentorSession.find({
+      mentor: mentor._id,
+      status: { $in: ["Pending", "Accepted"] },
+      sessionDate: { $gte: todayUtc },
+    })
+      .select("student day startTime endTime sessionDate status")
+      .lean();
+
+    const acceptedTotal = await MentorSession.countDocuments({
+      mentor: mentor._id,
+      status: "Accepted",
+    });
+
+    const cap = {
+      maxSessionsPerDay: mentor.mentorCapacity?.maxSessionsPerDay ?? 3,
+      maxSessionsPerWeek: mentor.mentorCapacity?.maxSessionsPerWeek ?? 10,
+      maxActiveStudents: mentor.mentorCapacity?.maxActiveStudents ?? 10,
+      acceptingBookings: mentor.mentorCapacity?.acceptingBookings ?? true,
+    };
+
+    const dailySlotSets = {};
+    const weeklySlotSets = {};
+    const studentIdSet = new Set();
+    const slotBookingCounts = {};
+    const upcomingBookedSlots = [];
+
+    for (const s of activeSessions) {
+      const dIso = new Date(s.sessionDate).toISOString().split("T")[0];
+      const wIso = getUtcWeekStartIso(s.sessionDate);
+      const slotKey = `${dIso}|${s.startTime}|${s.endTime}`;
+
+      if (!dailySlotSets[dIso]) dailySlotSets[dIso] = new Set();
+      dailySlotSets[dIso].add(slotKey);
+
+      if (!weeklySlotSets[wIso]) weeklySlotSets[wIso] = new Set();
+      weeklySlotSets[wIso].add(slotKey);
+
+      const sid = s.student.toString();
+      studentIdSet.add(sid);
+
+      if (!slotBookingCounts[slotKey]) {
+        slotBookingCounts[slotKey] = { count: 0, studentIds: [] };
+      }
+      slotBookingCounts[slotKey].count += 1;
+      if (!slotBookingCounts[slotKey].studentIds.includes(sid)) {
+        slotBookingCounts[slotKey].studentIds.push(sid);
+      }
+
+      upcomingBookedSlots.push({
+        sessionDate: dIso,
+        day: s.day,
+        startTime: s.startTime,
+        endTime: s.endTime,
+      });
+    }
+
+    const dailyCounts = {};
+    for (const [k, set] of Object.entries(dailySlotSets)) dailyCounts[k] = set.size;
+    const weeklyCounts = {};
+    for (const [k, set] of Object.entries(weeklySlotSets)) weeklyCounts[k] = set.size;
+
+    res.status(200).json({
+      success: true,
+      mentor: {
+        ...mentor,
+        availableSlots: (mentor.availableSlots || []).map((sl) => ({
+          ...sl,
+          maxStudents: sl.maxStudents ?? 1,
+        })),
+        mentorCapacity: cap,
+        capacityStats: {
+          todaySessions: dailyCounts[todayKey] || 0,
+          thisWeekSessions: weeklyCounts[currentWeekKey] || 0,
+          activeStudentsCount: studentIdSet.size,
+          activeStudentIds: Array.from(studentIdSet),
+          acceptedSessionsTotal: acceptedTotal,
+          dailyCounts,
+          weeklyCounts,
+          slotBookingCounts,
+          upcomingBookedSlots,
+        },
+      },
     });
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
@@ -966,6 +1137,7 @@ module.exports = {
   updateAvailability,
   changePassword,
   getMentors,
+  getMentorById,
   logoutUser,
   getAllUsers,
   updateUserStatus,

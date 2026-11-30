@@ -9,6 +9,7 @@ const {
   updateAvailability,
   changePassword,
   getMentors,
+  getMentorById,
   logoutUser,
   getAllUsers,
   updateUserStatus,
@@ -27,7 +28,8 @@ const { protect, authorizeRoles } = require("../middleware/authMiddleware");
 // ── Public ──────────────────────────────────────
 router.post("/register", registerUser);       // POST /api/users/register
 router.post("/login",    loginUser);          // POST /api/users/login
-router.get("/mentors",   getMentors);         // GET  /api/users/mentors
+router.get("/mentors",     getMentors);         // GET  /api/users/mentors
+router.get("/mentors/:id", getMentorById);      // GET  /api/users/mentors/:id
 
 // ── Protected (requires JWT) ────────────────────
 router.get("/me",               protect, getMe);              // GET  /api/users/me
