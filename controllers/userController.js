@@ -1202,6 +1202,130 @@ const toggleReminder = async (req, res) => {
   }
 };
 
+// ──────────────────────────────────────────────
+// @route   GET /api/users/admin/mentors
+// @desc    Get all mentors with full profile, schedule, capacity, sessions, stats & reviews (Admin only)
+// @access  Private/Admin
+// ──────────────────────────────────────────────
+const getAdminMentors = async (req, res) => {
+  try {
+    const mentors = await User.find({ role: "mentor" })
+      .select("-password")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const mentorIds = mentors.map((m) => m._id);
+    const allSessions = await MentorSession.find({
+      mentor: { $in: mentorIds },
+    })
+      .populate("student", "name username email avatar school")
+      .sort({ sessionDate: -1, createdAt: -1 })
+      .lean();
+
+    const sessionsByMentor = new Map();
+    for (const s of allSessions) {
+      const mId = s.mentor.toString();
+      if (!sessionsByMentor.has(mId)) sessionsByMentor.set(mId, []);
+      sessionsByMentor.get(mId).push(s);
+    }
+
+    const todayUtc = new Date();
+    todayUtc.setUTCHours(0, 0, 0, 0);
+
+    const enriched = mentors.map((mentor) => {
+      const mId = mentor._id.toString();
+      const mSessions = sessionsByMentor.get(mId) || [];
+
+      const pendingRequests = mSessions.filter((s) => s.status === "Pending").length;
+      const acceptedMeetings = mSessions.filter((s) => s.status === "Accepted").length;
+      const upcomingSessions = mSessions.filter(
+        (s) => s.status === "Accepted" && new Date(s.sessionDate) >= todayUtc
+      ).length;
+      const completedSessions = mSessions.filter((s) => s.status === "Completed").length;
+      const cancelledSessions = mSessions.filter((s) => s.status === "Cancelled").length;
+      const rejectedSessions = mSessions.filter((s) => s.status === "Rejected").length;
+
+      const activeStudentIds = new Set(
+        mSessions
+          .filter(
+            (s) =>
+              (s.status === "Pending" || s.status === "Accepted") &&
+              new Date(s.sessionDate) >= todayUtc
+          )
+          .map((s) => s.student?._id?.toString())
+          .filter(Boolean)
+      );
+
+      const reviews = mSessions
+        .filter((s) => typeof s.rating === "number" && s.rating >= 1 && s.rating <= 5)
+        .sort(
+          (a, b) =>
+            new Date(b.ratedAt || b.createdAt).getTime() -
+            new Date(a.ratedAt || a.createdAt).getTime()
+        )
+        .map((s) => ({
+          _id: s._id,
+          rating: s.rating,
+          review: s.review || "",
+          topic: s.topic,
+          ratedAt: s.ratedAt || s.updatedAt,
+          student: s.student,
+        }));
+
+      const breakdown = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
+      for (const r of reviews) {
+        if (breakdown[r.rating] !== undefined) breakdown[r.rating] += 1;
+      }
+
+      const averageRating =
+        reviews.length > 0
+          ? Number(
+              (
+                reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
+              ).toFixed(1)
+            )
+          : null;
+
+      return {
+        ...mentor,
+        availableSlots: (mentor.availableSlots || []).map((sl) => ({
+          ...sl,
+          maxStudents: sl.maxStudents ?? 1,
+        })),
+        mentorCapacity: {
+          maxSessionsPerDay: mentor.mentorCapacity?.maxSessionsPerDay ?? 3,
+          maxSessionsPerWeek: mentor.mentorCapacity?.maxSessionsPerWeek ?? 10,
+          maxActiveStudents: mentor.mentorCapacity?.maxActiveStudents ?? 10,
+          acceptingBookings: mentor.mentorCapacity?.acceptingBookings ?? true,
+        },
+        overviewStats: {
+          totalSessions: mSessions.length,
+          pendingRequests,
+          acceptedMeetings,
+          upcomingSessions,
+          completedSessions,
+          cancelledSessions,
+          rejectedSessions,
+          activeStudentsCount: activeStudentIds.size,
+          averageRating,
+          totalReviews: reviews.length,
+          breakdown,
+        },
+        sessions: mSessions,
+        reviews,
+      };
+    });
+
+    res.status(200).json({
+      success: true,
+      count: enriched.length,
+      mentors: enriched,
+    });
+  } catch (error) {
+    res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
 module.exports = {
   registerUser,
   loginUser,
@@ -1211,6 +1335,7 @@ module.exports = {
   changePassword,
   getMentors,
   getMentorById,
+  getAdminMentors,
   logoutUser,
   getAllUsers,
   updateUserStatus,
