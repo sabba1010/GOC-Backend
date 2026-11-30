@@ -1,6 +1,11 @@
 const Setting = require("../models/Setting");
 const User = require("../models/User");
 const { getStripe, getOrCreateStripePrice, getOrCreateCustomer } = require("../services/stripeService");
+const {
+  calculatePassEndDate,
+  ensureUserSubscriptionFresh,
+  expireOverdueSubscriptions,
+} = require("../services/subscriptionExpiryService");
 
 // @desc    Get subscription pricing (Admin & Public/User)
 // @route   GET /api/subscription/pricing
@@ -95,6 +100,9 @@ const getAdminStats = async (req, res) => {
     const monthlyRate = setting?.monthlyPrice || 8;
     const yearlyRate = setting?.yearlyPrice || 12;
 
+    // Auto-expire any overdue passes before computing stats
+    await expireOverdueSubscriptions();
+
     // 1. Database user subscriber metrics
     const users = await User.find().select(
       "name email role subscriptionPlan subscriptionStatus currentPeriodStart currentPeriodEnd createdAt"
@@ -105,11 +113,8 @@ const getAdminStats = async (req, res) => {
     let inactiveCount = 0;
 
     users.forEach((u) => {
-      if (u.role === "admin") return;
-      const isSubscribed =
-        u.subscriptionStatus === "active" ||
-        u.subscriptionStatus === "trialing" ||
-        (u.currentPeriodEnd && new Date(u.currentPeriodEnd) > new Date());
+      if (u.role === "admin" || u.role === "mentor") return;
+      const isSubscribed = u.hasResourceAccess();
 
       if (isSubscribed) {
         if (u.subscriptionPlan === "yearly") {
@@ -209,12 +214,25 @@ const getStatus = async (req, res) => {
       return res.status(404).json({ message: "User not found" });
     }
 
+    await ensureUserSubscriptionFresh(user);
     const hasAccess = user.hasResourceAccess();
+    const daysRemaining =
+      hasAccess && user.currentPeriodEnd
+        ? Math.max(
+            0,
+            Math.ceil(
+              (new Date(user.currentPeriodEnd).getTime() - Date.now()) /
+                (1000 * 60 * 60 * 24)
+            )
+          )
+        : 0;
 
     res.status(200).json({
       success: true,
       subscription: {
         hasAccess,
+        isExpired: user.subscriptionStatus === "expired",
+        daysRemaining,
         subscriptionPlan: user.subscriptionPlan,
         subscriptionStatus: user.subscriptionStatus,
         currentPeriodStart: user.currentPeriodStart,
@@ -306,20 +324,16 @@ const verifySession = async (req, res) => {
             const subscription = await stripe.subscriptions.retrieve(subscriptionId);
             await syncUserSubscription(userId, customerId, subscription, plan);
           } else {
-            const isMonthly = plan === "monthly";
             const now = new Date();
-            const periodEnd = new Date();
-            if (isMonthly) {
-              periodEnd.setMonth(periodEnd.getMonth() + 1);
-            } else {
-              periodEnd.setFullYear(periodEnd.getFullYear() + 1);
-            }
+            const periodEnd = calculatePassEndDate(now, plan);
             user.subscriptionPlan = plan;
             user.subscriptionStatus = "active";
             user.currentPeriodStart = now;
             user.currentPeriodEnd = periodEnd;
+            user.cancelAtPeriodEnd = false;
             if (customerId) user.stripeCustomerId = customerId;
             await user.save();
+            invalidateStatsCache();
           }
         }
       } catch (stripeErr) {
@@ -328,10 +342,25 @@ const verifySession = async (req, res) => {
     }
 
     user = await User.findById(req.user._id);
+    await ensureUserSubscriptionFresh(user);
+    const hasAccess = user.hasResourceAccess();
+    const daysRemaining =
+      hasAccess && user.currentPeriodEnd
+        ? Math.max(
+            0,
+            Math.ceil(
+              (new Date(user.currentPeriodEnd).getTime() - Date.now()) /
+                (1000 * 60 * 60 * 24)
+            )
+          )
+        : 0;
+
     res.status(200).json({
       success: true,
       subscription: {
-        hasAccess: user.hasResourceAccess(),
+        hasAccess,
+        isExpired: user.subscriptionStatus === "expired",
+        daysRemaining,
         subscriptionPlan: user.subscriptionPlan,
         subscriptionStatus: user.subscriptionStatus,
         currentPeriodStart: user.currentPeriodStart,
@@ -481,10 +510,16 @@ const handleWebhook = async (req, res) => {
         }
 
         if (user) {
-          user.subscriptionStatus = "canceled";
+          const periodEndMs = user.currentPeriodEnd ? new Date(user.currentPeriodEnd).getTime() : 0;
+          const isAlreadyExpired = !periodEndMs || periodEndMs <= Date.now();
+          user.subscriptionStatus = isAlreadyExpired ? "expired" : "canceled";
+          if (isAlreadyExpired) {
+            user.subscriptionPlan = "none";
+          }
           user.cancelAtPeriodEnd = false;
           await user.save();
-          console.log(`✅ Subscription canceled for user ${user.email}`);
+          invalidateStatsCache();
+          console.log(`✅ Subscription ${user.subscriptionStatus} for user ${user.email}`);
         }
         break;
       }
@@ -509,6 +544,7 @@ const handleWebhook = async (req, res) => {
           if (user) {
             user.subscriptionStatus = subscription.status || "past_due";
             await user.save();
+            invalidateStatsCache();
             console.log(`⚠️ Payment failed for user ${user.email}, status updated to ${user.subscriptionStatus}`);
           }
         }
@@ -539,27 +575,45 @@ async function syncUserSubscription(userId, customerId, subscription, fallbackPl
   }
   if (!user) return;
 
-  const plan = fallbackPlan || subscription.metadata?.plan || (subscription.items?.data?.[0]?.plan?.interval === "year" ? "yearly" : "monthly");
+  const plan =
+    fallbackPlan ||
+    subscription.metadata?.plan ||
+    (subscription.items?.data?.[0]?.plan?.interval === "year" ||
+    subscription.items?.data?.[0]?.price?.recurring?.interval === "year"
+      ? "yearly"
+      : "monthly");
   const item = subscription.items?.data?.[0];
 
-  const periodStartRaw =
+  const periodStartSec =
     subscription.current_period_start ||
     item?.current_period_start ||
-    subscription.start_date ||
-    Math.floor(Date.now() / 1000);
+    subscription.start_date;
 
-  const periodEndRaw =
-    subscription.current_period_end ||
-    item?.current_period_end ||
-    (Math.floor(Date.now() / 1000) + (plan === "yearly" ? 365 : 30) * 86400);
+  const periodStartDate = periodStartSec
+    ? new Date(periodStartSec * 1000)
+    : new Date();
+
+  const periodEndSec =
+    subscription.current_period_end || item?.current_period_end;
+
+  const periodEndDate = periodEndSec
+    ? new Date(periodEndSec * 1000)
+    : calculatePassEndDate(periodStartDate, plan);
+
+  const isAlreadyExpired = periodEndDate.getTime() <= Date.now();
+  const nextStatus = isAlreadyExpired
+    ? "expired"
+    : subscription.status || "active";
 
   user.stripeCustomerId = customerId || user.stripeCustomerId;
   user.stripeSubscriptionId = subscription.id;
-  user.subscriptionPlan = plan;
-  user.subscriptionStatus = subscription.status || "active";
-  user.currentPeriodStart = new Date(periodStartRaw * 1000);
-  user.currentPeriodEnd = new Date(periodEndRaw * 1000);
-  user.cancelAtPeriodEnd = Boolean(subscription.cancel_at_period_end);
+  user.subscriptionPlan = isAlreadyExpired ? "none" : plan;
+  user.subscriptionStatus = nextStatus;
+  user.currentPeriodStart = periodStartDate;
+  user.currentPeriodEnd = periodEndDate;
+  user.cancelAtPeriodEnd = isAlreadyExpired
+    ? false
+    : Boolean(subscription.cancel_at_period_end);
 
   await user.save();
   invalidateStatsCache();
