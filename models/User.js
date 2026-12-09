@@ -258,6 +258,15 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    // Google Meet / Calendar OAuth Integration (for Mentors)
+    googleMeet: {
+      connected: { type: Boolean, default: false },
+      email: { type: String, default: "" },
+      accessToken: { type: String, default: "", select: false },
+      refreshToken: { type: String, default: "", select: false },
+      tokenExpiry: { type: Date, default: null },
+      connectedAt: { type: Date, default: null },
+    },
   },
   { timestamps: true }
 );

@@ -109,6 +109,7 @@ app.use("/api/opportunities", require("./routes/opportunity"));
 app.use("/api/upload", require("./routes/upload"));
 app.use("/api/resources", require("./routes/resource"));
 app.use("/api/mentorship", require("./routes/mentorship"));
+app.use("/api/google-meet", require("./routes/googleMeet"));
 app.use("/api/chat", require("./routes/chat"));
 app.use("/api/admin/chat", require("./routes/adminChat"));
 app.use("/api/subscription", require("./routes/subscription"));

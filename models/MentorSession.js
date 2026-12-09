@@ -59,6 +59,21 @@ const mentorSessionSchema = new mongoose.Schema(
       default: "",
       trim: true,
     },
+    googleEventId: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    googleSpaceName: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    meetingProvider: {
+      type: String,
+      enum: ["", "google_meet", "manual"],
+      default: "",
+    },
     mentorNote: {
       type: String,
       default: "",
