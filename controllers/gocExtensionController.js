@@ -20,9 +20,7 @@ const {
 } = require("../services/gocExtensionService");
 
 async function getUserExtensionToken(userId) {
-  const user = await User.findById(userId).select(
-    "+gocExtension.token gocExtension role email name"
-  );
+  const user = await User.findById(userId).select("+gocExtension.token");
   if (!user) {
     const err = new Error("User not found");
     err.statusCode = 404;
@@ -53,9 +51,7 @@ function sendError(res, err, fallbackMessage = "GOC Extension request failed") {
 // ── GET /api/extension/status ──────────────────
 const getExtensionStatus = async (req, res) => {
   try {
-    const user = await User.findById(req.user.id).select(
-      "+gocExtension.token gocExtension"
-    );
+    const user = await User.findById(req.user.id).select("+gocExtension.token");
     if (!user) return res.status(404).json({ message: "User not found" });
 
     if (!user.gocExtension?.connected || !user.gocExtension?.token) {
@@ -130,9 +126,7 @@ const loginExtensionAccount = async (req, res) => {
       // Fallback to login user payload
     }
 
-    const user = await User.findById(req.user.id).select(
-      "+gocExtension.token gocExtension"
-    );
+    const user = await User.findById(req.user.id).select("+gocExtension.token");
     user.gocExtension = {
       connected: true,
       userId: profile?.id || "",
@@ -195,9 +189,7 @@ const registerExtensionAccount = async (req, res) => {
         .json({ message: "Could not register Extension account." });
     }
 
-    const user = await User.findById(req.user.id).select(
-      "+gocExtension.token gocExtension"
-    );
+    const user = await User.findById(req.user.id).select("+gocExtension.token");
     user.gocExtension = {
       connected: true,
       userId: regResult.id || "",
@@ -227,9 +219,7 @@ const registerExtensionAccount = async (req, res) => {
 // ── POST /api/extension/disconnect ─────────────
 const disconnectExtensionAccount = async (req, res) => {
   try {
-    const user = await User.findById(req.user.id).select(
-      "+gocExtension.token gocExtension"
-    );
+    const user = await User.findById(req.user.id).select("+gocExtension.token");
     if (!user) return res.status(404).json({ message: "User not found" });
 
     user.gocExtension = {
@@ -454,9 +444,7 @@ const sendSelfDeadlineReminder = async (req, res) => {
 // ── ADMIN: GET /api/extension/admin/users ──────
 const adminListExtensionUsers = async (req, res) => {
   try {
-    const user = await User.findById(req.user.id).select(
-      "+gocExtension.token gocExtension"
-    );
+    const user = await User.findById(req.user.id).select("+gocExtension.token");
     const token = user?.gocExtension?.connected ? user.gocExtension.token : "";
     const users = await extListUsers(token);
     return res.status(200).json({

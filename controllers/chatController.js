@@ -754,24 +754,33 @@ const getUnreadCount = async (req, res) => {
 // @access  Private
 const updateReadState = async (req, res) => {
   try {
-    const { lastReadMessageId, roomId: bodyRoomId } = req.body;
+    const mongoose = require("mongoose");
+    const { lastReadMessageId, roomId: bodyRoomId } = req.body || {};
     let targetRoomId = bodyRoomId;
 
-    if (!targetRoomId) {
+    if (!targetRoomId || targetRoomId === "global") {
       const globalRoom = await ChatRoom.findOne({ type: "global" });
       if (globalRoom) targetRoomId = globalRoom._id;
     }
 
-    if (!targetRoomId) return res.status(404).json({ message: "Room not found" });
+    if (!targetRoomId || !mongoose.Types.ObjectId.isValid(targetRoomId)) {
+      return res.json({ success: true, unreadCount: 0 });
+    }
+
+    const safeLastReadMessageId =
+      lastReadMessageId && mongoose.Types.ObjectId.isValid(lastReadMessageId)
+        ? lastReadMessageId
+        : null;
 
     await ChatReadState.findOneAndUpdate(
       { userId: req.user._id, roomId: targetRoomId },
-      { lastReadMessageId: lastReadMessageId || null, lastReadAt: new Date() },
+      { lastReadMessageId: safeLastReadMessageId, lastReadAt: new Date() },
       { upsert: true, new: true }
     );
 
     res.json({ success: true, unreadCount: 0 });
   } catch (err) {
+    console.error("updateReadState error:", err.message);
     res.status(500).json({ message: "Error updating read state" });
   }
 };

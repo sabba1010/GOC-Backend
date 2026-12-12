@@ -163,7 +163,7 @@ async function exchangeCodeForTokens({ code, redirectUri }) {
 
 async function getValidAccessToken(userId) {
   const user = await User.findById(userId).select(
-    "+googleMeet.accessToken +googleMeet.refreshToken googleMeet.connected googleMeet.email googleMeet.tokenExpiry"
+    "+googleMeet.accessToken +googleMeet.refreshToken"
   );
 
   if (!user || !user.googleMeet?.connected) {
@@ -441,7 +441,7 @@ async function deleteGoogleCalendarEvent(mentorUserId, session) {
 
 async function disconnectGoogleMeet(userId) {
   const user = await User.findById(userId).select(
-    "+googleMeet.accessToken +googleMeet.refreshToken googleMeet"
+    "+googleMeet.accessToken +googleMeet.refreshToken"
   );
   if (!user) return;
 

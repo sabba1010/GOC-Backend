@@ -93,7 +93,7 @@ const handleGoogleMeetCallback = async (req, res) => {
     });
 
     const user = await User.findById(statePayload.userId).select(
-      "+googleMeet.refreshToken googleMeet"
+      "+googleMeet.accessToken +googleMeet.refreshToken"
     );
     if (!user) {
       return res.redirect(`${returnTo}?tab=Requests&gmeet=error&reason=user_not_found`);
