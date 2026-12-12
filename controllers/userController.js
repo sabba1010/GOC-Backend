@@ -6,6 +6,26 @@ const {
   ensureUserSubscriptionFresh,
   expireOverdueSubscriptions,
 } = require("../services/subscriptionExpiryService");
+const {
+  tryAutoSyncExtensionAccount,
+  extLogin,
+  extGetCurrentUser,
+} = require("../services/gocExtensionService");
+
+async function generateUniqueUsername(baseInput) {
+  const cleaned =
+    String(baseInput || "student")
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, "")
+      .slice(0, 20) || "student";
+  let candidate = cleaned;
+  let counter = 1;
+  while (await User.exists({ username: candidate })) {
+    candidate = `${cleaned}${counter}`;
+    counter += 1;
+  }
+  return candidate;
+}
 
 // ── Generate JWT ───────────────────────────────
 const generateToken = (id, role) => {
@@ -33,6 +53,14 @@ const registerUser = async (req, res) => {
     }
 
     const user = await User.create({ name, username, email, password, role: role || "student" });
+
+    // Best-effort auto-link with GOC Extension backend (never blocks website signup)
+    await tryAutoSyncExtensionAccount(user, {
+      email: user.email,
+      password,
+      name: user.name,
+      allowRegister: true,
+    });
 
     res.status(201).json({
       success: true,
@@ -68,10 +96,70 @@ const loginUser = async (req, res) => {
     }
 
     const identifier = email.trim().toLowerCase();
-    const user = await User.findOne({
+    let user = await User.findOne({
       $or: [{ email: identifier }, { username: identifier }],
     });
-    if (!user || !(await user.matchPassword(password))) {
+    let passwordMatches = user ? await user.matchPassword(password) : false;
+
+    // Fallback: If user signed up in the GOC Chrome Extension (or reset their password there),
+    // verify against the Extension GraphQL login API and auto-provision/link their Website account.
+    if ((!user || !passwordMatches) && identifier.includes("@")) {
+      // Never allow external Extension auth to override a Website Admin account password
+      const canFallbackForUser = !user || user.role !== "admin";
+      if (canFallbackForUser) {
+        try {
+          const extRes = await extLogin({ email: identifier, password }, 6000);
+          if (extRes && extRes.token && !extRes.error) {
+            let extProfile = extRes.user || null;
+            try {
+              const fullProfile = await extGetCurrentUser(extRes.token);
+              if (fullProfile) extProfile = fullProfile;
+            } catch {
+              // Fallback to login user payload
+            }
+
+            if (!user) {
+              const rawName = (extProfile?.name || identifier.split("@")[0] || "Student").trim();
+              const uniqueUsername = await generateUniqueUsername(identifier.split("@")[0]);
+              user = await User.create({
+                name: rawName,
+                username: uniqueUsername,
+                email: identifier,
+                password,
+                role: "student",
+                gocExtension: {
+                  connected: true,
+                  userId: extProfile?.id || "",
+                  name: rawName,
+                  email: extProfile?.email || identifier,
+                  isAdmin: Boolean(extProfile?.isAdmin),
+                  token: extRes.token,
+                  connectedAt: new Date(),
+                },
+              });
+              passwordMatches = true;
+            } else if (user.status !== "Suspended") {
+              user.password = password;
+              user.gocExtension = {
+                connected: true,
+                userId: extProfile?.id || user.gocExtension?.userId || "",
+                name: extProfile?.name || user.name,
+                email: extProfile?.email || user.email,
+                isAdmin: Boolean(extProfile?.isAdmin),
+                token: extRes.token,
+                connectedAt: new Date(),
+              };
+              await user.save();
+              passwordMatches = true;
+            }
+          }
+        } catch (extErr) {
+          console.warn("Extension login fallback skipped:", extErr.message);
+        }
+      }
+    }
+
+    if (!user || !passwordMatches) {
       return res.status(401).json({ message: "Invalid email or password" });
     }
 
@@ -80,6 +168,15 @@ const loginUser = async (req, res) => {
     }
 
     await ensureUserSubscriptionFresh(user);
+
+    // Best-effort auto-link with GOC Extension backend if not yet connected
+    if (!user.gocExtension?.connected) {
+      await tryAutoSyncExtensionAccount(user, {
+        email: user.email,
+        password,
+        allowRegister: false,
+      });
+    }
 
     res.status(200).json({
       success: true,

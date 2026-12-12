@@ -1,11 +1,13 @@
 const dns = require("dns");
-try {
-  dns.setServers(["8.8.8.8", "1.1.1.1", "8.8.4.4"]);
-  if (dns.setDefaultResultOrder) {
-    dns.setDefaultResultOrder("ipv4first");
+if (process.platform === "win32" && !process.env.VERCEL) {
+  try {
+    dns.setServers(["8.8.8.8", "1.1.1.1", "8.8.4.4"]);
+    if (dns.setDefaultResultOrder) {
+      dns.setDefaultResultOrder("ipv4first");
+    }
+  } catch (e) {
+    console.warn("DNS override note:", e.message);
   }
-} catch (e) {
-  console.warn("DNS override note:", e.message);
 }
 
 require("dotenv").config();
@@ -16,8 +18,8 @@ const connectDB = require("./config/db");
 
 const app = express();
 
-// ── Connect MongoDB ────────────────────────────
-connectDB();
+// ── Connect MongoDB (non-blocking warm-up) ─────
+connectDB().catch((err) => console.error("Initial DB connect warning:", err.message));
 
 // ── CORS Configuration ─────────────────────────
 const isOriginAllowed = (origin) => {
@@ -82,6 +84,21 @@ app.get("/", (req, res) => {
   res.json({ message: "🎀 GOC API is running!", status: "ok" });
 });
 
+// ── Ensure MongoDB is connected on Serverless cold starts ───
+app.use("/api", async (req, res, next) => {
+  if (req.method === "OPTIONS") return next();
+  try {
+    await connectDB();
+    next();
+  } catch (err) {
+    console.error("DB middleware connection error:", err.message);
+    res.status(503).json({
+      success: false,
+      message: "Database temporarily unavailable. Please retry in a moment.",
+    });
+  }
+});
+
 const http = require("http");
 const { Server } = require("socket.io");
 const { setupChatSocket } = require("./socket/chatSocket");
@@ -110,6 +127,7 @@ app.use("/api/upload", require("./routes/upload"));
 app.use("/api/resources", require("./routes/resource"));
 app.use("/api/mentorship", require("./routes/mentorship"));
 app.use("/api/google-meet", require("./routes/googleMeet"));
+app.use("/api/extension", require("./routes/gocExtension"));
 app.use("/api/chat", require("./routes/chat"));
 app.use("/api/admin/chat", require("./routes/adminChat"));
 app.use("/api/subscription", require("./routes/subscription"));
@@ -130,10 +148,14 @@ app.use((err, req, res, next) => {
 
 // ── Start Server ───────────────────────────────
 const { expireOverdueSubscriptions } = require("./services/subscriptionExpiryService");
-const PORT = process.env.PORT || 5000;
-server.listen(PORT, "0.0.0.0", () => {
-  console.log(`🚀 Server & Socket.IO running on port ${PORT} (0.0.0.0)`);
-  // Auto-expire overdue Monthly / Yearly passes on boot and every 5 minutes
-  setTimeout(() => expireOverdueSubscriptions(), 4000);
-  setInterval(() => expireOverdueSubscriptions(), 5 * 60 * 1000);
-});
+if (!process.env.VERCEL) {
+  const PORT = process.env.PORT || 5000;
+  server.listen(PORT, "0.0.0.0", () => {
+    console.log(`🚀 Server & Socket.IO running on port ${PORT} (0.0.0.0)`);
+    // Auto-expire overdue Monthly / Yearly passes on boot and every 5 minutes
+    setTimeout(() => expireOverdueSubscriptions(), 4000);
+    setInterval(() => expireOverdueSubscriptions(), 5 * 60 * 1000);
+  });
+}
+
+module.exports = app;

@@ -267,6 +267,16 @@ const userSchema = new mongoose.Schema(
       tokenExpiry: { type: Date, default: null },
       connectedAt: { type: Date, default: null },
     },
+    // GOC Chrome Extension Account Link (per-user GraphQL JWT)
+    gocExtension: {
+      connected: { type: Boolean, default: false },
+      userId: { type: String, default: "" },
+      name: { type: String, default: "" },
+      email: { type: String, default: "" },
+      isAdmin: { type: Boolean, default: false },
+      token: { type: String, default: "", select: false },
+      connectedAt: { type: Date, default: null },
+    },
   },
   { timestamps: true }
 );
