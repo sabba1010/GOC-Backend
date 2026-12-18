@@ -44,6 +44,7 @@ router.post("/room/pause", pauseRoom);
 router.post("/room/resume", resumeRoom);
 router.patch("/room/slow-mode", setSlowMode);
 
+
 router.post("/messages/:id/pin", pinMessage);
 router.delete("/pinned/:id", unpinMessage);
 
