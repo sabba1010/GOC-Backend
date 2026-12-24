@@ -58,6 +58,8 @@ function sanitizeReturnUrl(rawUrl) {
       host === "localhost" ||
       host === "127.0.0.1" ||
       host === "50.6.249.165" ||
+      host === "50.6.198.65" ||
+      host === "www.girlsoncampus.org" ||
       host.endsWith(".vercel.app") ||
       (process.env.ALLOWED_ORIGINS || "")
         .split(",")

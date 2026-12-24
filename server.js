@@ -35,13 +35,16 @@ const isOriginAllowed = (origin) => {
     "https://duplicate-web-pal.vercel.app",
     "http://50.6.249.165",
     "https://50.6.249.165",
+    "http://50.6.198.65",
+    "https://50.6.198.65",
+    "https://www.girlsoncampus.org",
   ];
 
   if (allowedOrigins.includes(cleanOrigin)) return true;
   if (cleanOrigin.endsWith(".vercel.app")) return true;
 
-  // Allow 50.6.249.165 on any port (HTTP & HTTPS)
-  if (/^https?:\/\/50\.6\.249\.165(:\d+)?$/.test(cleanOrigin)) return true;
+  // Allow the deployed frontend hosts on any port (HTTP & HTTPS)
+  if (/^https?:\/\/50\.6\.(249\.165|198\.65)(:\d+)?$/.test(cleanOrigin)) return true;
 
   // Allow localhost / 127.0.0.1 on any port
   if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(cleanOrigin)) return true;
