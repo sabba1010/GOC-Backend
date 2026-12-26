@@ -46,6 +46,11 @@ const registerUser = async (req, res) => {
       return res.status(400).json({ message: "All fields are required" });
     }
 
+    const allowedPublicRoles = ["student", "mentor"];
+    if (role && !allowedPublicRoles.includes(role)) {
+      return res.status(403).json({ message: "Admin accounts cannot be created from signup" });
+    }
+
     if (await User.findOne({ email })) {
       return res.status(400).json({ message: "Email already registered" });
     }
