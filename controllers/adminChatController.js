@@ -66,6 +66,11 @@ const getReports = async (req, res) => {
 
     const query = status === "all" ? {} : { status };
 
+    if (req.query.countOnly === "true") {
+      const count = await ChatReport.countDocuments(query);
+      return res.json({ count });
+    }
+
     const reports = await ChatReport.find(query)
       .sort({ createdAt: -1 })
       .populate("reportedBy", "name username email avatar")

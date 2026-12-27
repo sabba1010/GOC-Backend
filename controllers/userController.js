@@ -938,6 +938,14 @@ const logoutUser = async (req, res) => {
 // ──────────────────────────────────────────────
 const getAllUsers = async (req, res) => {
   try {
+    if (req.query.summary === "true") {
+      const [count, mentorsCount] = await Promise.all([
+        User.countDocuments({ role: { $ne: "admin" } }),
+        User.countDocuments({ role: "mentor" }),
+      ]);
+      return res.status(200).json({ success: true, count, mentorsCount });
+    }
+
     await expireOverdueSubscriptions();
     const users = await User.find({ role: { $ne: "admin" } })
       .select("-password -certificates -reminders -applications")
@@ -1055,6 +1063,31 @@ const toggleApplyOpportunity = async (req, res) => {
 // ──────────────────────────────────────────────
 const getAllSubmissions = async (req, res) => {
   try {
+    if (req.query.countOnly === "true") {
+      const users = await User.find({
+        appliedOpportunities: { $exists: true, $not: { $size: 0 } },
+      })
+        .select("applications.opportunity appliedOpportunities")
+        .populate("applications.opportunity", "_id")
+        .populate("appliedOpportunities", "_id")
+        .lean();
+      const count = users.reduce((total, user) => {
+        if (user.applications?.length) {
+          return (
+            total +
+            user.applications.filter((application) => application.opportunity?._id)
+              .length
+          );
+        }
+        return (
+          total + (user.appliedOpportunities || []).filter((opportunity) => opportunity?._id)
+            .length
+        );
+      }, 0);
+
+      return res.status(200).json({ success: true, count });
+    }
+
     const users = await User.find({
       appliedOpportunities: { $exists: true, $not: { $size: 0 } }
     })
@@ -1235,14 +1268,41 @@ const updateSubmissionStatus = async (req, res) => {
 // ──────────────────────────────────────────────
 const getUserReminders = async (req, res) => {
   try {
-    const user = await User.findById(req.user.id)
-      .populate("savedOpportunities")
-      .populate("appliedOpportunities");
+    const userQuery = User.findById(req.user.id).select(
+      "reminders savedOpportunities appliedOpportunities"
+    );
+    const user =
+      req.query.summary === "true"
+        ? await userQuery
+            .populate({ path: "savedOpportunities", select: "deadline" })
+            .populate({ path: "appliedOpportunities", select: "deadline" })
+        : await userQuery
+            .populate("savedOpportunities")
+            .populate("appliedOpportunities");
 
     if (!user) return res.status(404).json({ message: "User not found" });
 
     const savedOpps = (user.savedOpportunities || []).filter(Boolean);
     const appliedOpps = (user.appliedOpportunities || []).filter(Boolean);
+
+    if (req.query.summary === "true") {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const upcomingReminders = (user.reminders || []).filter(
+        (reminder) => new Date(reminder.date) >= today && !reminder.isCompleted
+      ).length;
+      const upcomingDeadlines = [...savedOpps, ...appliedOpps].filter(
+        (opportunity) =>
+          opportunity.deadline && new Date(opportunity.deadline) >= today
+      ).length;
+
+      return res.status(200).json({
+        success: true,
+        savedCount: savedOpps.length,
+        appliedCount: appliedOpps.length,
+        calendarCount: upcomingReminders + upcomingDeadlines,
+      });
+    }
 
     res.status(200).json({
       success: true,
