@@ -38,6 +38,7 @@ const isOriginAllowed = (origin) => {
     "http://50.6.198.65",
     "https://50.6.198.65",
     "https://www.girlsoncampus.org",
+    "https://girlsoncampus.app",
   ];
 
   if (allowedOrigins.includes(cleanOrigin)) return true;
