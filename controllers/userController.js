@@ -11,6 +11,7 @@ const {
   extLogin,
   extGetCurrentUser,
 } = require("../services/gocExtensionService");
+const { formatOpportunityMedia } = require("./opportunityController");
 
 async function generateUniqueUsername(baseInput) {
   const cleaned =
@@ -43,6 +44,11 @@ const registerUser = async (req, res) => {
 
     if (!name || !username || !email || !password) {
       return res.status(400).json({ message: "All fields are required" });
+    }
+
+    const allowedPublicRoles = ["student", "mentor"];
+    if (role && !allowedPublicRoles.includes(role)) {
+      return res.status(403).json({ message: "Admin accounts cannot be created from signup" });
     }
 
     if (await User.findOne({ email })) {
@@ -214,6 +220,23 @@ const getMe = async (req, res) => {
     await ensureUserSubscriptionFresh(user);
     const userObj = user.toObject();
     userObj.hasResourceAccess = user.hasResourceAccess();
+    if (Array.isArray(userObj.savedOpportunities)) {
+      userObj.savedOpportunities = userObj.savedOpportunities.map((o) =>
+        formatOpportunityMedia(o, req)
+      );
+    }
+    if (Array.isArray(userObj.appliedOpportunities)) {
+      userObj.appliedOpportunities = userObj.appliedOpportunities.map((o) =>
+        formatOpportunityMedia(o, req)
+      );
+    }
+    if (Array.isArray(userObj.applications)) {
+      userObj.applications = userObj.applications.map((app) =>
+        app && app.opportunity
+          ? { ...app, opportunity: formatOpportunityMedia(app.opportunity, req) }
+          : app
+      );
+    }
     res.status(200).json({ success: true, user: userObj });
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
@@ -704,8 +727,8 @@ const getMentors = async (req, res) => {
       const averageRating =
         mRatings.length > 0
           ? Number(
-              (mRatings.reduce((sum, r) => sum + r, 0) / mRatings.length).toFixed(1)
-            )
+            (mRatings.reduce((sum, r) => sum + r, 0) / mRatings.length).toFixed(1)
+          )
           : null;
 
       return {
@@ -807,11 +830,11 @@ const getMentorById = async (req, res) => {
     const averageRating =
       ratedSessions.length > 0
         ? Number(
-            (
-              ratedSessions.reduce((sum, s) => sum + s.rating, 0) /
-              ratedSessions.length
-            ).toFixed(1)
-          )
+          (
+            ratedSessions.reduce((sum, s) => sum + s.rating, 0) /
+            ratedSessions.length
+          ).toFixed(1)
+        )
         : null;
 
     const cap = {
@@ -916,7 +939,9 @@ const logoutUser = async (req, res) => {
 const getAllUsers = async (req, res) => {
   try {
     await expireOverdueSubscriptions();
-    const users = await User.find({ role: { $ne: "admin" } }).select("-password");
+    const users = await User.find({ role: { $ne: "admin" } })
+      .select("-password -certificates -reminders -applications")
+      .lean();
     res.status(200).json({ success: true, count: users.length, users });
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
@@ -1030,19 +1055,19 @@ const toggleApplyOpportunity = async (req, res) => {
 // ──────────────────────────────────────────────
 const getAllSubmissions = async (req, res) => {
   try {
-    const users = await User.find({ 
-      appliedOpportunities: { $exists: true, $not: { $size: 0 } } 
+    const users = await User.find({
+      appliedOpportunities: { $exists: true, $not: { $size: 0 } }
     })
-    .populate({
-      path: "appliedOpportunities",
-      select: "title category organization deadline",
-    })
-    .populate({
-      path: "applications.opportunity",
-      select: "title category organization deadline",
-    })
-    .select("-password -certificates -avatar");
-    
+      .populate({
+        path: "appliedOpportunities",
+        select: "title category organization deadline",
+      })
+      .populate({
+        path: "applications.opportunity",
+        select: "title category organization deadline",
+      })
+      .select("-password -certificates -avatar");
+
     let submissions = [];
     users.forEach(user => {
       if (user.applications && user.applications.length > 0) {
@@ -1112,7 +1137,7 @@ const getAllSubmissions = async (req, res) => {
         });
       }
     });
-    
+
     res.status(200).json({ success: true, submissions });
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
@@ -1385,10 +1410,10 @@ const getAdminMentors = async (req, res) => {
       const averageRating =
         reviews.length > 0
           ? Number(
-              (
-                reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
-              ).toFixed(1)
-            )
+            (
+              reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
+            ).toFixed(1)
+          )
           : null;
 
       return {

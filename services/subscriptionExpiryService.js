@@ -102,8 +102,7 @@ async function ensureUserSubscriptionFresh(user) {
     user.cancelAtPeriodEnd = false;
     await user.save();
     console.log(
-      `⏰ Subscription pass expired for ${user.email} (ended ${
-        user.currentPeriodEnd ? new Date(user.currentPeriodEnd).toISOString() : "unknown"
+      `⏰ Subscription pass expired for ${user.email} (ended ${user.currentPeriodEnd ? new Date(user.currentPeriodEnd).toISOString() : "unknown"
       })`
     );
   }
@@ -111,42 +110,61 @@ async function ensureUserSubscriptionFresh(user) {
   return user;
 }
 
+let lastSweepAt = 0;
+let activeSweepPromise = null;
+const SWEEP_COOLDOWN_MS = 60 * 1000; // At most once per minute across HTTP requests
+
 /**
  * Bulk-sweeps all students with overdue subscription periods so expired passes
  * are automatically revoked in MongoDB even if the user hasn't logged in recently.
  */
-async function expireOverdueSubscriptions() {
-  try {
-    const now = new Date();
-    const overdueUsers = await User.find({
-      role: "student",
-      subscriptionStatus: { $in: ["active", "trialing", "canceled"] },
-      $or: [
-        { currentPeriodEnd: { $lte: now } },
-        { currentPeriodEnd: null },
-        { currentPeriodEnd: { $exists: false } },
-      ],
-    });
-
-    if (overdueUsers.length === 0) return 0;
-
-    let expiredCount = 0;
-    for (const user of overdueUsers) {
-      const prevStatus = user.subscriptionStatus;
-      await ensureUserSubscriptionFresh(user);
-      if (user.subscriptionStatus === "expired" && prevStatus !== "expired") {
-        expiredCount++;
-      }
-    }
-
-    if (expiredCount > 0) {
-      console.log(`⏰ Auto-expired ${expiredCount} overdue student pass(es).`);
-    }
-    return expiredCount;
-  } catch (err) {
-    console.error("Failed to sweep overdue subscriptions:", err.message);
+async function expireOverdueSubscriptions(force = false) {
+  const nowMs = Date.now();
+  if (!force && nowMs - lastSweepAt < SWEEP_COOLDOWN_MS) {
     return 0;
   }
+  if (activeSweepPromise) {
+    return activeSweepPromise;
+  }
+
+  activeSweepPromise = (async () => {
+    try {
+      const now = new Date();
+      lastSweepAt = now.getTime();
+      const overdueUsers = await User.find({
+        role: "student",
+        subscriptionStatus: { $in: ["active", "trialing", "canceled"] },
+        $or: [
+          { currentPeriodEnd: { $lte: now } },
+          { currentPeriodEnd: null },
+          { currentPeriodEnd: { $exists: false } },
+        ],
+      });
+
+      if (overdueUsers.length === 0) return 0;
+
+      let expiredCount = 0;
+      for (const user of overdueUsers) {
+        const prevStatus = user.subscriptionStatus;
+        await ensureUserSubscriptionFresh(user);
+        if (user.subscriptionStatus === "expired" && prevStatus !== "expired") {
+          expiredCount++;
+        }
+      }
+
+      if (expiredCount > 0) {
+        console.log(`⏰ Auto-expired ${expiredCount} overdue student pass(es).`);
+      }
+      return expiredCount;
+    } catch (err) {
+      console.error("Failed to sweep overdue subscriptions:", err.message);
+      return 0;
+    } finally {
+      activeSweepPromise = null;
+    }
+  })();
+
+  return activeSweepPromise;
 }
 
 module.exports = {

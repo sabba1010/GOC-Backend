@@ -14,6 +14,7 @@ require("dotenv").config();
 const express = require("express");
 const path = require("path");
 const cors = require("cors");
+const compression = require("compression");
 const connectDB = require("./config/db");
 
 const app = express();
@@ -76,6 +77,9 @@ const corsOptions = {
 
 app.use(cors(corsOptions));
 app.options("*", cors(corsOptions));
+
+// ── Gzip Compression for faster API responses ──
+app.use(compression({ threshold: 1024 }));
 
 // ── Stripe Webhook (Raw Body Parser before express.json) ──────
 app.post("/api/subscription/webhook", express.raw({ type: "application/json" }), require("./controllers/subscriptionController").handleWebhook);
