@@ -40,7 +40,7 @@ const generateToken = (id, role) => {
 // ──────────────────────────────────────────────
 const registerUser = async (req, res) => {
   try {
-    const { name, username, email, password, role } = req.body;
+    const { name, username, email, password, role, referralCode } = req.body;
 
     if (!name || !username || !email || !password) {
       return res.status(400).json({ message: "All fields are required" });
@@ -58,7 +58,38 @@ const registerUser = async (req, res) => {
       return res.status(400).json({ message: "Username already taken" });
     }
 
-    const user = await User.create({ name, username, email, password, role: role || "student" });
+    const normalizedReferralCode = String(referralCode || "").trim().toLowerCase();
+    let referrer = null;
+    if (normalizedReferralCode) {
+      referrer = await User.findOne({ username: normalizedReferralCode }).select("_id");
+      if (!referrer) {
+        return res.status(400).json({ message: "Referral code is not valid" });
+      }
+    }
+
+    const user = await User.create({
+      name,
+      username,
+      email,
+      password,
+      role: role || "student",
+      referredBy: referrer?._id || null,
+      referredByCode: referrer ? normalizedReferralCode : "",
+    });
+
+    if (referrer) {
+      await User.findByIdAndUpdate(referrer._id, {
+        $push: {
+          invites: {
+            email,
+            name,
+            referredUser: user._id,
+            status: "accepted",
+            createdAt: new Date(),
+          },
+        },
+      });
+    }
 
     // Best-effort auto-link with GOC Extension backend (never blocks website signup)
     await tryAutoSyncExtensionAccount(user, {
@@ -949,10 +980,23 @@ const getAllUsers = async (req, res) => {
     await expireOverdueSubscriptions();
     const users = await User.find({ role: { $ne: "admin" } })
       .select("-password -certificates -reminders -applications")
+      .populate("referredBy", "name username email")
       .lean();
     res.status(200).json({ success: true, count: users.length, users });
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
+const getMyReferrals = async (req, res) => {
+  try {
+    const referrals = await User.find({ referredBy: req.user._id })
+      .select("name username email createdAt")
+      .sort({ createdAt: -1 })
+      .lean();
+    res.status(200).json({ success: true, referrals });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to load referrals", error: error.message });
   }
 };
 
@@ -1423,7 +1467,6 @@ const inviteFriend = async (req, res) => {
       inviteCode,
       status: "pending",
       createdAt: new Date(),
-      invitedBy: user._id,
     };
 
     if (!user.invites) user.invites = [];
@@ -1437,6 +1480,155 @@ const inviteFriend = async (req, res) => {
     });
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
+// ──────────────────────────────────────────────
+// @route   POST /api/users/share-opportunity
+// @desc    Share an opportunity with a friend
+// @access  Private
+// ──────────────────────────────────────────────
+const shareOpportunity = async (req, res) => {
+  try {
+    const { email, opportunityId, notes } = req.body;
+    const recipientEmail = String(email || "").trim().toLowerCase();
+
+    if (!/^\S+@\S+\.\S+$/.test(recipientEmail) || !opportunityId) {
+      return res.status(400).json({ message: "A valid email and opportunity are required" });
+    }
+    if (typeof notes !== "undefined" && (typeof notes !== "string" || notes.length > 500)) {
+      return res.status(400).json({ message: "The note must be 500 characters or fewer" });
+    }
+
+    const sender = await User.findById(req.user.id);
+    if (!sender) return res.status(404).json({ message: "Sender not found" });
+
+    const opportunity = await Opportunity.findOne({ _id: opportunityId, status: "Published" });
+    if (!opportunity) return res.status(404).json({ message: "Published opportunity not found" });
+
+    // Find recipient by email
+    const recipient = await User.findOne({ email: recipientEmail });
+    if (recipient && recipient._id.toString() === sender._id.toString()) {
+      return res.status(400).json({ message: "You cannot share an opportunity with yourself" });
+    }
+
+    // Record in sender's sent list
+    sender.sentOpportunities.push({
+      opportunity: opportunityId,
+      recipient: recipient ? recipient._id : null,
+      recipientEmail,
+      notes: notes?.trim() || "",
+      sharedAt: new Date(),
+    });
+    await sender.save();
+
+    // If recipient exists, add to their received list and notify
+    if (recipient) {
+      recipient.receivedOpportunities.push({
+        opportunity: opportunityId,
+        sender: sender._id,
+        notes: notes || "",
+        sharedAt: new Date(),
+      });
+
+      // Add notification reminder
+      recipient.reminders.unshift({
+        title: `${sender.name} shared an opportunity: ${opportunity.title}`,
+        date: new Date(),
+        opportunityId: opportunityId,
+        type: "personal_reminder",
+        notes: notes || "Check out this opportunity!",
+        isCompleted: false,
+      });
+
+      await recipient.save();
+
+      // Socket notification
+      try {
+        const { getIO } = require("../socket/chatSocket");
+        const io = getIO();
+        if (io) {
+          io.to(`user_${recipient._id.toString()}`).emit("notification:new", {
+            title: "New Opportunity Shared",
+            message: `${sender.name} shared "${opportunity.title}" with you!`,
+            type: "share",
+          });
+        }
+      } catch (err) {
+        console.error("Failed to notify friend about shared opportunity:", err.message);
+      }
+    }
+
+    res.status(200).json({ success: true, message: "Opportunity shared successfully!" });
+  } catch (error) {
+    res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
+// ──────────────────────────────────────────────
+// @route   GET /api/users/shared
+// @desc    Get shared opportunities (received and sent)
+// @access  Private
+// ──────────────────────────────────────────────
+const getSharedOpportunities = async (req, res) => {
+  try {
+    const normalizedEmail = req.user.email.toLowerCase();
+    const [user, pendingShareSenders] = await Promise.all([
+      User.findById(req.user.id)
+        .populate("receivedOpportunities.opportunity")
+        .populate("receivedOpportunities.sender", "name username avatar")
+        .populate("sentOpportunities.opportunity")
+        .populate("sentOpportunities.recipient", "name username avatar"),
+      User.find({
+        "sentOpportunities.recipientEmail": new RegExp(`^${normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
+        "sentOpportunities.recipient": null,
+      })
+        .select("name username avatar sentOpportunities")
+        .populate("sentOpportunities.opportunity")
+        .lean(),
+    ]);
+
+    if (!user) return res.status(404).json({ message: "User not found" });
+
+    const pendingReceived = pendingShareSenders.flatMap((sender) =>
+      (sender.sentOpportunities || [])
+        .filter((share) => share.recipient == null && share.recipientEmail?.toLowerCase() === normalizedEmail && share.opportunity)
+        .map((share) => ({
+          _id: share._id,
+          opportunity: share.opportunity,
+          sender: { _id: sender._id, name: sender.name, username: sender.username, avatar: sender.avatar },
+          notes: share.notes,
+          sharedAt: share.sharedAt,
+        }))
+    );
+
+    res.status(200).json({
+      success: true,
+      received: [...(user.receivedOpportunities || []), ...pendingReceived],
+      sent: user.sentOpportunities || [],
+    });
+  } catch (error) {
+    res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
+const getAdminOpportunityShares = async (req, res) => {
+  try {
+    const senders = await User.find({ "sentOpportunities.0": { $exists: true } })
+      .select("name username sentOpportunities")
+      .populate("sentOpportunities.opportunity", "title category deadline")
+      .populate("sentOpportunities.recipient", "name username email")
+      .lean();
+    const shares = senders.flatMap((sender) =>
+      (sender.sentOpportunities || []).map((share) => ({
+        ...share,
+        sender: { _id: sender._id, name: sender.name, username: sender.username },
+      }))
+    );
+    shares.sort((a, b) => new Date(b.sharedAt).getTime() - new Date(a.sharedAt).getTime());
+    res.status(200).json({ success: true, shares });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to load opportunity shares", error: error.message });
   }
 };
 
@@ -1576,6 +1768,8 @@ module.exports = {
   getAdminMentors,
   logoutUser,
   getAllUsers,
+  getMyReferrals,
+  getAdminOpportunityShares,
   updateUserStatus,
   toggleSaveOpportunity,
   toggleApplyOpportunity,
@@ -1586,4 +1780,6 @@ module.exports = {
   deleteReminder,
   toggleReminder,
   inviteFriend,
+  shareOpportunity,
+  getSharedOpportunities,
 };

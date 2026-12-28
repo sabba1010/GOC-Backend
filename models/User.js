@@ -280,11 +280,43 @@ const userSchema = new mongoose.Schema(
     // Invites Sent by User
     invites: [
       {
-        email: { type: String, required: true },
+        email: { type: String },
         name: { type: String },
-        inviteCode: { type: String, required: true },
+        inviteCode: { type: String },
+        referredUser: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
         status: { type: String, enum: ["pending", "accepted"], default: "pending" },
         createdAt: { type: Date, default: Date.now },
+      },
+    ],
+    // Referral Tracking
+    referredBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    referredByCode: {
+      type: String,
+      default: "",
+      trim: true,
+      lowercase: true,
+    },
+    // Shared Opportunities (Received)
+    receivedOpportunities: [
+      {
+        opportunity: { type: mongoose.Schema.Types.ObjectId, ref: "Opportunity" },
+        sender: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+        notes: { type: String, default: "" },
+        sharedAt: { type: Date, default: Date.now },
+      },
+    ],
+    // Shared Opportunities (Sent)
+    sentOpportunities: [
+      {
+        opportunity: { type: mongoose.Schema.Types.ObjectId, ref: "Opportunity" },
+        recipient: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+        recipientEmail: { type: String, default: "" },
+        notes: { type: String, default: "" },
+        sharedAt: { type: Date, default: Date.now },
       },
     ],
   },
