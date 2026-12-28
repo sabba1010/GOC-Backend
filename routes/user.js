@@ -22,6 +22,7 @@ const {
   addReminder,
   deleteReminder,
   toggleReminder,
+  inviteFriend,
 } = require("../controllers/userController");
 
 const { protect, authorizeRoles } = require("../middleware/authMiddleware");
