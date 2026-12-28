@@ -1393,6 +1393,54 @@ const toggleReminder = async (req, res) => {
 };
 
 // ──────────────────────────────────────────────
+// @route   POST /api/users/invite
+// @desc    Invite a friend (referral)
+// @access  Private
+// ──────────────────────────────────────────────
+const inviteFriend = async (req, res) => {
+  try {
+    const { email, name } = req.body;
+
+    if (!email || !name) {
+      return res.status(400).json({ message: "Name and email are required" });
+    }
+
+    const user = await User.findById(req.user.id);
+    if (!user) return res.status(404).json({ message: "User not found" });
+
+    // Check if this email is already registered
+    const existingUser = await User.findOne({ email });
+    if (existingUser) {
+      return res.status(400).json({ message: "This email is already registered" });
+    }
+
+    // Create an invite record
+    const inviteCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+
+    const newInvite = {
+      email,
+      name,
+      inviteCode,
+      status: "pending",
+      createdAt: new Date(),
+      invitedBy: user._id,
+    };
+
+    if (!user.invites) user.invites = [];
+    user.invites.push(newInvite);
+    await user.save();
+
+    res.status(201).json({
+      success: true,
+      message: "Invite sent successfully!",
+      inviteCode,
+    });
+  } catch (error) {
+    res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
+// ──────────────────────────────────────────────
 // @route   GET /api/users/admin/mentors
 // @desc    Get all mentors with full profile, schedule, capacity, sessions, stats & reviews (Admin only)
 // @access  Private/Admin
@@ -1537,4 +1585,5 @@ module.exports = {
   addReminder,
   deleteReminder,
   toggleReminder,
+  inviteFriend,
 };

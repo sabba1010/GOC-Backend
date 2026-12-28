@@ -277,6 +277,16 @@ const userSchema = new mongoose.Schema(
       token: { type: String, default: "", select: false },
       connectedAt: { type: Date, default: null },
     },
+    // Invites Sent by User
+    invites: [
+      {
+        email: { type: String, required: true },
+        name: { type: String },
+        inviteCode: { type: String, required: true },
+        status: { type: String, enum: ["pending", "accepted"], default: "pending" },
+        createdAt: { type: Date, default: Date.now },
+      },
+    ],
   },
   { timestamps: true }
 );

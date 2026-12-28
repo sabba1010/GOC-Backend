@@ -38,6 +38,7 @@ router.put("/me",               protect, updateMe);           // PUT  /api/users
 router.put("/me/availability",  protect, updateAvailability); // PUT  /api/users/me/availability
 router.put("/me/password",      protect, changePassword);     // PUT  /api/users/me/password
 router.post("/logout",          protect, logoutUser);         // POST /api/users/logout
+router.post("/invite",          protect, inviteFriend);       // POST /api/users/invite
 router.post("/save-opportunity/:id", protect, toggleSaveOpportunity);
 router.post("/apply-opportunity/:id", protect, toggleApplyOpportunity);
 
