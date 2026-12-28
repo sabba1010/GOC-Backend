@@ -108,6 +108,13 @@ const setupChatSocket = (io) => {
               return;
             }
           }
+          if (room.type === "circle") {
+            const isMember = room.participants.some((p) => p.toString() === user._id.toString());
+            if (!isMember && user.role !== "admin") {
+              socket.emit("chat:error", { message: "Join this circle to access its messages" });
+              return;
+            }
+          }
 
           socket.join(room._id.toString());
           socket.emit("chat:room:update", room);
@@ -161,6 +168,13 @@ const setupChatSocket = (io) => {
               if (typeof callback === "function") callback({ error: "Cannot send message due to privacy/blocking settings" });
               return;
             }
+          }
+        }
+        if (targetRoom.type === "circle") {
+          const isMember = targetRoom.participants.some((p) => p.toString() === user._id.toString());
+          if (!isMember && user.role !== "admin") {
+            if (typeof callback === "function") callback({ error: "Join this circle to send messages" });
+            return;
           }
         }
 

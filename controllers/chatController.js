@@ -40,6 +40,12 @@ const getMessages = async (req, res) => {
         return res.status(403).json({ message: "Not authorized to access this conversation" });
       }
     }
+    if (targetRoom.type === "circle") {
+      const isMember = targetRoom.participants.some((p) => p.toString() === req.user._id.toString());
+      if (!isMember && req.user.role !== "admin") {
+        return res.status(403).json({ message: "Join this circle to access its messages" });
+      }
+    }
 
     // Get list of blocked user IDs for the current user
     const blockedRecords = await UserBlock.find({ blockerId: req.user._id });
@@ -109,36 +115,42 @@ const getConversations = async (req, res) => {
     const conversationList = await Promise.all(
       rooms.map(async (r) => {
         let recipient = null;
+        const isMember =
+          r.type !== "circle" ||
+          r.participants.some((p) => (p._id || p).toString() === userId.toString());
         if (r.type === "direct") {
           recipient = r.participants.find((p) => p._id.toString() !== userId.toString()) || null;
         }
 
-        const latestMessage = await LiveChatMessage.findOne({
-          roomId: r._id,
-          isDeleted: false,
-        })
-          .sort({ createdAt: -1 })
-          .populate("senderId", "name username");
-
-        const readState = await ChatReadState.findOne({
-          userId,
-          roomId: r._id,
-        });
-
+        const latestMessage = isMember
+          ? await LiveChatMessage.findOne({
+              roomId: r._id,
+              isDeleted: false,
+            })
+              .sort({ createdAt: -1 })
+              .populate("senderId", "name username")
+          : null;
         let unreadCount = 0;
-        if (readState && readState.lastReadAt) {
-          unreadCount = await LiveChatMessage.countDocuments({
+        if (isMember) {
+          const readState = await ChatReadState.findOne({
+            userId,
             roomId: r._id,
-            createdAt: { $gt: readState.lastReadAt },
-            senderId: { $ne: userId },
-            isDeleted: false,
           });
-        } else {
-          unreadCount = await LiveChatMessage.countDocuments({
-            roomId: r._id,
-            senderId: { $ne: userId },
-            isDeleted: false,
-          });
+
+          if (readState && readState.lastReadAt) {
+            unreadCount = await LiveChatMessage.countDocuments({
+              roomId: r._id,
+              createdAt: { $gt: readState.lastReadAt },
+              senderId: { $ne: userId },
+              isDeleted: false,
+            });
+          } else {
+            unreadCount = await LiveChatMessage.countDocuments({
+              roomId: r._id,
+              senderId: { $ne: userId },
+              isDeleted: false,
+            });
+          }
         }
 
         return {
@@ -149,7 +161,7 @@ const getConversations = async (req, res) => {
           icon: r.icon,
           recipient,
           participantsCount: r.participants ? r.participants.length : 0,
-          isMember: r.type === "circle" ? r.participants.some((p) => (p._id || p).toString() === userId.toString()) : true,
+          isMember,
           latestMessage,
           unreadCount,
           updatedAt: latestMessage ? latestMessage.createdAt : r.updatedAt,
@@ -278,6 +290,13 @@ const toggleJoinCircle = async (req, res) => {
     }
 
     await circle.save();
+
+    if (!isMember) {
+      const io = getIO();
+      if (io) {
+        io.in(`user_${userId.toString()}`).socketsLeave(circle._id.toString());
+      }
+    }
 
     res.json({
       circleId: circle._id,
@@ -417,6 +436,12 @@ const sendMessage = async (req, res) => {
         if (isBlocked) {
           return res.status(403).json({ message: "Cannot send message due to privacy/blocking settings" });
         }
+      }
+    }
+    if (targetRoom.type === "circle") {
+      const isMember = targetRoom.participants.some((p) => p.toString() === req.user._id.toString());
+      if (!isMember && req.user.role !== "admin") {
+        return res.status(403).json({ message: "Join this circle to send messages" });
       }
     }
 

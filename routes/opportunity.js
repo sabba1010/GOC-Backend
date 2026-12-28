@@ -10,9 +10,20 @@ const {
 } = require("../controllers/opportunityController");
 
 const { protect, authorizeRoles } = require("../middleware/authMiddleware");
+const { requireSubscription } = require("../middleware/subscriptionMiddleware");
+
+const protectOpportunityList = (req, res, next) => {
+  if (req.query.countOnly === "true") return next();
+  return protect(req, res, next);
+};
+
+const requireOpportunitySubscription = (req, res, next) => {
+  if (req.query.countOnly === "true") return next();
+  return requireSubscription(req, res, next);
+};
 
 // ── Public ──────────────────────────────────────
-router.get("/", getAllOpportunities); // GET /api/opportunities
+router.get("/", protectOpportunityList, requireOpportunitySubscription, getAllOpportunities);
 router.get("/:id/media/:field", getOpportunityMedia); // Cached binary image/pdf streaming
 
 // ── Admin Only ──────────────────────────────────
