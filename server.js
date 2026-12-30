@@ -39,11 +39,16 @@ const isOriginAllowed = (origin) => {
     "http://50.6.198.65",
     "https://50.6.198.65",
     "https://www.girlsoncampus.org",
+    "https://girlsoncampus.org",
+    "https://www.girlsoncampus.app",
     "https://girlsoncampus.app",
   ];
 
   if (allowedOrigins.includes(cleanOrigin)) return true;
   if (cleanOrigin.endsWith(".vercel.app")) return true;
+
+  // Allow girlsoncampus.app / girlsoncampus.org (with or without www)
+  if (/^https?:\/\/(www\.)?girlsoncampus\.(app|org)(:\d+)?$/.test(cleanOrigin)) return true;
 
   // Allow the deployed frontend hosts on any port (HTTP & HTTPS)
   if (/^https?:\/\/50\.6\.(249\.165|198\.65)(:\d+)?$/.test(cleanOrigin)) return true;
